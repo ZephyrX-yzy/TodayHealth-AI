@@ -32,6 +32,15 @@ self.onfetch = (e) => {
       caches
         .open(name)
         .then((c) => c.match(target))
-        .then((hit) => hit || fetch(r)),
+        .then((hit) => {
+          // Static hosts may canonicalize *.html. Navigations cannot replay redirects.
+          if (hit?.redirected && r.mode === "navigate") {
+            const h = new Headers(hit.headers);
+            h.delete("content-encoding");
+            h.delete("content-length");
+            return new Response(hit.body, { headers: h, status: hit.status });
+          }
+          return hit || fetch(r);
+        }),
     );
 };

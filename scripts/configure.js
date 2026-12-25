@@ -13,6 +13,7 @@ if (!local) {
     throw Error("Supply a database UUID and HTTPS origin");
   cfg.d1_databases[0].database_id = dbid;
   cfg.vars.ORIGIN = origin;
+  cfg.assets = { directory: "./.tmp/isolated" };
   fs.writeFileSync("wrangler.live.jsonc", JSON.stringify(cfg, null, 2), {
     flag: "wx",
   });

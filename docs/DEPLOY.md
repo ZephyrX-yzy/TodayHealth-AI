@@ -11,6 +11,8 @@ GitHub Pages 仅托管 dist。使用 [GitHub Free 公共仓库](https://docs.git
 
 ## 独立 Cloudflare 后端
 
+1.1 版同时提供独立登录站点。先阅读 [部署补充](APPLE.md)。
+
 只有核实账号、地区、Free 计划、用户授权与配额后才继续。不绑定支付方式，不启用自动充值。先确认没有同名服务，默认使用独立的 todayhealth-ai Worker 和 todayhealth D1。使用已有 Cloudflare 账号运行 Wrangler 登录，确认当前账号。部署命令在项目根目录执行。
 
 ```powershell
@@ -21,12 +23,15 @@ npx wrangler d1 create todayhealth
 
 如 CLI 询问是否写入公共配置，选择否。部署脚本只将实际 ID 与允许的单个网站源写入未跟踪的 wrangler.live.jsonc，只在 Worker 上设置 OWNER_HASHES。首次配置生成密码学随机登录密钥，原件在未跟踪的 private/live.key。及时转存密码管理器并保护本机。永远不要发送密钥到聊天、日志、截图或仓库。重复运行的配置只用于同一专用服务。AI 保持 off，单独授权见 PROVIDERS。D1 Free 的 Time Travel 可能保留 7 日恢复窗口。
 
-在设置填写部署返回的 Worker HTTPS 根地址，无尾斜杠。Cloudflare 只接收允许源的跨域浏览器请求。快捷指令等没有 Origin 的客户端同样必须携带凭证。只接受 POST application/json 和 Authorization Bearer，禁止请求 URL 带参数。登录密钥由高熵随机数生成，后端仅保存摘要与随机用户标识。每个用户独立 scope。网页会话 24 小时，单个配对写凭证 90 天，再配对使旧凭证失效。数据库保存凭证摘要，不记录正文到应用日志。若登录密钥丢失或泄露，立即停止 Worker 访问，在受控环境替换 OWNER_HASHES 中对应用户的摘要并删除该用户所有 auth 行。保留随机用户标识才能继续访问原记录。
+部署环境用 VITE_API_ORIGIN 自动注入已验证的 Worker HTTPS 根地址，无尾斜杠。Cloudflare 只接收允许源的跨域浏览器请求。快捷指令等没有 Origin 的客户端同样必须携带凭证。只接受 POST application/json 和 Authorization Bearer，禁止请求 URL 带参数。登录密钥由高熵随机数生成，后端仅保存摘要与随机用户标识。每个用户独立 scope。网页会话 24 小时，单个配对写凭证 90 天，再配对使旧凭证失效。数据库保存凭证摘要，不记录正文到应用日志。若登录密钥丢失或泄露，立即停止 Worker 访问，在受控环境替换 OWNER_HASHES 中对应用户的摘要并删除该用户所有 auth 行。保留随机用户标识才能继续访问原记录。
 
 |接口|授权和参数|
 |---|---|
 |/login|个人登录密钥，consent 为 true，换取会话|
-|/pair、/revoke|会话，配对需 consent，撤销立即停止该设备|
+|/pair、/revoke|会话，配对需 consent、metrics、zone、source，撤销停止设备及待兑换码|
+|/exchange|仅凭一次性配对码换取设备凭证|
+|/login-code、/redeem|本机登录密钥请求一次性码，独立站点用码换取会话|
+|/steps、/status|设备凭证，分别提交纯数字与失败状态|
 |/ingest|仅配对写入凭证，samples 数组，详见快捷指令教程|
 |/pull|会话，cursor 从 0 开始，每页 200，循环至 more 为 false|
 |/ai|会话，单次同意，后端白名单和免费开关同时生效|

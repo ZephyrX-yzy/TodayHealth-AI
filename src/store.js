@@ -12,6 +12,7 @@ export const defaults = () => ({
   stars: [],
   cursor: 0,
   logs: [],
+  recent: null,
   sync: "",
   scope: "",
   last: null,
@@ -135,39 +136,50 @@ export function exportData() {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
-export const session = ref(""),
-  endpoint = ref(import.meta.env.VITE_API_ORIGIN || ""),
+
+export const local = location.hostname === "127.0.0.1";
+const configured = import.meta.env.VITE_API_ORIGIN || "";
+export const server = /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(
+  configured,
+)
+  ? configured
+  : "";
+export const secure = !!server && location.origin === server;
+export const endpoint = ref(local ? "" : server),
+  session = ref(""),
   busy = ref(false),
-  device = ref(""),
   ai = ref("off"),
-  expiry = ref(null);
+  expiry = ref(null),
+  issued = ref(null),
+  permissions = ref(null),
+  problem = ref("");
+const shortcutLink = import.meta.env.VITE_SHORTCUT_URL || "";
+export const installation =
+  /^https:\/\/www\.icloud\.com\/shortcuts\/[a-f0-9]{32}$/i.test(shortcutLink)
+    ? shortcutLink
+    : "";
+export const launch = "shortcuts://run-shortcut?name=TodayHealth";
 export async function api(route, body = {}, key = session.value) {
-  const base = new URL(endpoint.value);
-  if (
-    base.origin !== endpoint.value ||
-    !(
-      base.protocol === "https:" ||
-      (base.hostname === "127.0.0.1" && location.hostname === "127.0.0.1")
-    )
-  )
+  if (!secure && !(local && /^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint.value)))
     throw Error("URL");
   const ctrl = new AbortController(),
     timer = setTimeout(() => ctrl.abort(), 12000);
   try {
-    const r = await fetch(base.origin + "/" + route, {
+    const headers = { "Content-Type": "application/json" };
+    if (key && key !== "cookie") headers.Authorization = "Bearer " + key;
+    const r = await fetch(endpoint.value + "/" + route, {
       method: "POST",
       cache: "no-store",
-      credentials: "omit",
+      credentials: secure ? "same-origin" : "omit",
       redirect: "error",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + key,
-      },
+      referrerPolicy: "no-referrer",
+      headers,
       body: JSON.stringify(body),
       signal: ctrl.signal,
     });
     if (!r.ok) {
-      if (r.status === 401 && key === session.value) signOut();
+      if (r.status === 401 && key === session.value && route !== "exchange")
+        signOut();
       throw Error(String(r.status));
     }
     return await r.json();
@@ -181,75 +193,132 @@ function forget() {
     cursor: 0,
     scope: "",
     logs: [],
+    recent: null,
     sync: "",
     last: null,
   });
 }
 function signOut() {
-  session.value = device.value = "";
-  expiry.value = null;
+  session.value = "";
+  expiry.value = issued.value = permissions.value = null;
   ai.value = "off";
 }
-export async function action(route, key = "") {
-  if (busy.value) return;
+export function failure(e) {
+  return (
+    {
+      401: t(
+        "凭证无效、已使用或已过期，请重新获取。",
+        "Credential invalid, used or expired.",
+      ),
+      403: t("未授权此操作。", "Authorization denied."),
+      429: t("请求过多，请稍后再试。", "Rate limit reached. Try later."),
+      422: t(
+        "请核对来源、时区和授权项。",
+        "Check source, time zone and permissions.",
+      ),
+    }[e.message] ||
+    t("连接失败，请联网后重试。", "Cannot connect. Check your network.")
+  );
+}
+export async function action(route, key = "", quiet = false) {
+  if (busy.value) return false;
   busy.value = true;
+  problem.value = "";
   try {
     if (route === "login") {
-      const r = await api("login", { consent: true }, key);
+      const r =
+        key.length === 64
+          ? await api("login", { consent: true }, key)
+          : await api("redeem", { consent: true, code: key }, "");
       const scope = endpoint.value + "#" + r.scope;
       if (state.scope !== scope) forget();
       state.scope = scope;
-      session.value = r.key;
-    } else if (route === "pair") {
-      const r = await api("pair", { consent: true });
-      device.value = r.key;
-      expiry.value = r.expiry;
-      return;
+      session.value = secure ? "cookie" : r.key;
     } else if (route === "logout" || route === "erase") {
       await api(route, { erase: route === "erase" });
       signOut();
       forget();
+      await persisted();
       toast(t("已清除同步副本", "Synced copy cleared"));
-      return;
+      return true;
     } else if (route === "revoke") {
       await api(route);
-      device.value = "";
-      expiry.value = null;
+      expiry.value = issued.value = permissions.value = null;
     }
-    if (route === "resync") state.cursor = 0;
-    let more = true;
+    let more = true,
+      cursor = route === "resync" ? 0 : state.cursor,
+      updates = {},
+      page;
     while (more) {
-      let r;
       try {
-        r = await api("pull", { cursor: state.cursor });
+        page = await api("pull", { cursor });
       } catch (e) {
-        if (!session.value || !online.value) throw e;
-        await new Promise((ok) => setTimeout(ok, 800));
-        r = await api("pull", { cursor: state.cursor });
+        if (!online.value || ["401", "403", "429"].includes(e.message)) throw e;
+        await new Promise((ok) => setTimeout(ok, 900));
+        page = await api("pull", { cursor });
       }
-      if (!state.cursor) state.cloud = {};
-      for (const row of r.records) state.cloud[row.id] = row;
-      state.cursor = r.cursor;
-      state.logs = r.logs;
-      expiry.value = r.expiry;
-      more = r.more;
+      if (state.scope !== endpoint.value + "#" + page.scope) {
+        signOut();
+        throw Error("401");
+      }
+      for (const row of page.records) updates[row.id] = row;
+      cursor = page.cursor;
+      more = page.more;
     }
+    if (secure) session.value = "cookie";
+    if (route === "resync" || !state.cursor) state.cloud = updates;
+    else Object.assign(state.cloud, updates);
+    state.cursor = cursor;
+    state.logs = page.logs;
+    state.recent = page.recent || null;
+    expiry.value = page.expiry;
+    issued.value = page.issued;
+    permissions.value = page.permissions;
     state.last = Date.now();
     state.sync = "ok";
-    toast(t("已检查云端记录", "Cloud checked"));
+    if (!quiet) toast(t("已检查云端记录", "Cloud checked"));
+    return true;
   } catch (e) {
     state.sync = "error";
-    toast(
-      t(
-        "操作失败，请检查网络、地址或凭证 · ",
-        "Check connection, URL or credentials · ",
-      ) + e.message,
-    );
+    problem.value = failure(e);
+    if (!quiet) toast(problem.value);
+    return false;
   } finally {
     busy.value = false;
   }
 }
+function auto() {
+  if (
+    !ready.value ||
+    !online.value ||
+    document.hidden ||
+    busy.value ||
+    !secure ||
+    !state.scope ||
+    fault.value
+  )
+    return;
+  if (!session.value && problem.value && state.sync === "error") return;
+  action("pull", "", true);
+}
+watch(ready, auto);
+document.addEventListener("visibilitychange", auto);
+window.addEventListener("online", () => {
+  problem.value = "";
+  auto();
+});
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) auto();
+});
 export async function clearLocal() {
+  if (secure && session.value)
+    try {
+      await api("logout");
+    } catch {
+      toast(
+        t("离线会话将在到期后失效", "Offline session expires automatically"),
+      );
+    }
   signOut();
   await save;
   await db.delete("local", "profile");

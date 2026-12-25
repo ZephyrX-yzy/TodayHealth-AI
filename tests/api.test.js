@@ -27,7 +27,18 @@ test("isolated workerd + D1 authentication, pairing, replay, pagination, revocat
     keys.map((k) => get("login", k, yes)),
   );
   await status(403, "pair", a, { consent: false });
-  const { key: d } = await get("pair", a, yes);
+  const options = {
+    ...yes,
+    metrics: ["steps", "heart"],
+    source: "watch",
+    zone: "Asia/Shanghai",
+  };
+  const pair = async () => {
+    const r = await get("pair", a, options);
+    assert(!r.key);
+    return get("exchange", null, { code: r.code });
+  };
+  const { key: d } = await pair();
   await status(403, "pull", d);
   await status(403, "ingest", a);
   const sample = {
@@ -78,7 +89,7 @@ test("isolated workerd + D1 authentication, pairing, replay, pagination, revocat
   await status(429, "ai", a);
   await get("revoke", a);
   await status(401, "ingest", d, { samples: [sample] });
-  const { key: d2 } = await get("pair", a, yes);
+  const { key: d2 } = await pair();
   await db.exec("UPDATE auth SET expiry=0 WHERE role='device'");
   await status(401, "ingest", d2, { samples: [sample] });
   await get("erase", a, { erase: true });

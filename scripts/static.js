@@ -33,7 +33,8 @@ fs.writeFileSync(
 const files = fs
   .readdirSync("dist", { recursive: true })
   .filter((f) => fs.statSync("dist/" + f).isFile() && f !== "sw.js")
-  .map((f) => "./" + f.replaceAll("\\", "/"));
+  .map((f) => "./" + f.replaceAll("\\", "/"))
+  .sort();
 const hash = createHash("sha256");
 for (const f of files) hash.update(fs.readFileSync("dist/" + f));
 const sw = fs

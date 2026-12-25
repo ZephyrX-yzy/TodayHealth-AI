@@ -3,45 +3,29 @@
 <meta name="referrer" content="no-referrer"><title>苹果健康快捷指令 · TodayHealth AI</title>
 <style>html{color-scheme:light dark}body{max-width:760px;margin:auto;padding:24px 18px 80px;font:16px/1.8 system-ui;overflow-wrap:anywhere}h1,h2{line-height:1.4}h2{margin-top:2rem}b,a{color:light-dark(#007566,#74e0d2)}code,pre{background:#8399a224;border-radius:5px;white-space:pre-wrap;word-break:break-word}pre{padding:12px}li{margin:.7em 0}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #81959e66;text-align:left;padding:8px 4px}img{vertical-align:middle;width:32px}</style>
 <main><a href="./#settings">← TodayHealth AI</a>
-<h1>用 iPhone 快捷指令同步苹果健康</h1>
-<p>Apple Watch → iPhone 健康 → 个人快捷指令 → 你的 HTTPS Worker → 网站。网页不能读取 HealthKit。本文给出手工配置方法，未在真实 iPhone 上验证。需先部署自己的 Worker 与 D1，单独同意健康数据上云。没有后端时可直接使用网站手动记录。</p>
-<h2>1　配对一部手机</h2>
-<ol><li>在网站的「设置与隐私」输入自己部署的 Worker 根地址，不带结尾斜杠，例如 <code>https://your-worker.example</code>。核对域名，再输入部署时生成的个人登录密钥。不要向公共示例地址提交。</li>
-<li>勾选云存储同意框并登录。点「配对快捷指令」，确认授权。长按选中配对框内的全部内容并复制。该凭证只允许写入，90 天到期。不要把登录密钥放进快捷指令。</li>
-<li>打开「快捷指令」→「+」，命名为「同步今日健康」。添加「文本」，粘贴配对凭证，接「设定变量」命名为 Pair。回网站点「已复制，隐藏」。不要分享此指令或截图。留意剪贴板、iCloud 快捷指令同步及能解锁手机的人可能接触凭证。</li></ol>
-<h2>2　先同步昨天的步数</h2>
-<ol><li>添加「当前日期」并保存为 Now。对 Now 使用「调整日期」的「获取日的开始时间」，记为 Today。对 Today 减去 1 <b>天</b>得到 Start。用「格式化日期」自定格式 <code>yyyy-MM-dd</code> 处理 Start 得到 Day，再将 Now 以 <code>yyyy-MM-dd'T'HH:mm:ssXXX</code> 格式化为 At。使用公历，保留时区偏移。</li>
-<li>添加「查找健康样本」并选择步数。首次运行时允许读取所需类型。过滤开始日期在 Start 至 Today 之间，排除恰好在 Today 开始的样本。限定来源为自己的一只 Apple Watch 或一部 iPhone，排序最早在前，关闭条数限制。可用「重复每一项」取开始日期和来源，再用「如果」过滤，按 Day 字符串相等核对。若不能区分设备或样本跨午夜无法可靠分日，跳过该项。不要直接相加多个设备。</li>
-<li>对通过过滤的样本取「值」，必要时转换单位，再用「计算统计数据」选择「总和」。保存为 Steps 数字。请先用「快速查看」核对单一来源。<b>无样本时退出本次分支，不发送 0。</b> 若只拿到含单位的文本或来源不明，先不传。</li>
-<li>添加「URL」，填 Worker 根地址加 <code>/ingest</code>。添加「获取 URL 内容」，展开选项，方法 POST，标头 <code>Authorization</code> 的值为英文 <code>Bearer </code> 加 Pair 变量，中间有一个空格。标头 <code>Content-Type</code> 填 <code>application/json</code>。</li>
-<li>请求体选 JSON，添加数组字段 <code>samples</code>。在数组内加一个「词典」，按下表逐项填写。Day、At、Steps 是上面保存的<b>变量</b>。其余为固定文本。不要把示例、请求头或数组写成字符串。</li></ol>
-<table><tr><th>字段</th><th>类型</th><th>内容</th></tr>
-<tr><td>metric</td><td>文本</td><td>steps</td></tr>
-<tr><td>date</td><td>文本</td><td>Day</td></tr>
-<tr><td>at</td><td>文本</td><td>At</td></tr>
-<tr><td>source</td><td>文本</td><td>watch 或 phone，按实际来源二选一</td></tr>
-<tr><td>unit</td><td>文本</td><td>steps</td></tr>
-<tr><td>value</td><td>数字</td><td>Steps</td></tr></table>
-<p>第一次解锁运行，核对联网目标并批准。本次返回的 <code>ok</code> 应为 true，<code>received</code> 是收到的条数，<code>changed</code> 是新增或更正的条数。网站首页点同步，选择昨天，在「健康趋势」查看原始记录。网页按钮只拉取云端数据，不能唤起手表。单来源步数可能与苹果合并后的数字不同。</p>
-<h2>3　扩充其他指标</h2>
-<p>按本机可选类型逐项增加「查找健康样本」和词典。没有可读选项、授权、单位或有效样本时跳过。以下是接口支持范围，<b>各项在你的 iOS 中均待核验</b>。运动详情、睡眠阶段、静息能量、HRV 和心肺适能尤其依赖系统版本与来源。每批 1–60 项，超过时分批，单次请求 ≤64 KiB。</p>
-<table><tr><th>字段 metric</th><th>unit</th><th>处理方法</th></tr>
-<tr><td>active / rest</td><td>kcal 或 kJ</td><td>活动 / 静息能量，分别按日总量</td></tr>
-<tr><td>exercise</td><td>min 或 s</td><td>运动分钟总量，不叠加训练时长</td></tr>
-<tr><td>sleep</td><td>h 或 min</td><td>仅入睡时长，按醒来日。排除卧床和清醒，不能把总睡眠与分期相加</td></tr>
-<tr><td>pulse / heart</td><td>bpm</td><td>静息心率 / 心率，逐样本</td></tr>
-<tr><td>hrv</td><td>ms 或 s</td><td>逐样本，仅 SDNN</td></tr>
-<tr><td>weight</td><td>kg 或 lb</td><td>逐样本，秤可选 scale</td></tr>
-<tr><td>vo2</td><td>ml/kg/min</td><td>心肺适能，逐样本</td></tr>
-<tr><td>workout</td><td>时间区间</td><td>可选 type 为 run、walk、bike、swim、strength 或 other。无可用记录则手动填写</td></tr></table>
-<p>逐样本时用「重复每一项」取得该项开始时间，按 At 格式保留当时的 UTC 偏移，删去 date。读数密集时也可每个来源每天仅上传最后一条，并在分析时按抽样理解。在时区变化或夏令时切换日核对偏移，无法恢复原始当地日期时不要补传该批。</p>
-<p>睡眠或训练也可逐区间发送，使用实际开始时间 at 和结束时间 end，省略 date、value、unit。睡眠按每段结束日，训练按开始日。若需要整夜归到起床日，优先用已核对的整夜总量。服务器合并同源相交时段。存在同日总量时优先使用总量。以下为结构示意，勿作为个人记录上传。</p>
-<pre>{"samples":[{"metric":"workout","source":"watch","type":"walk","at":"&lt;开始时间&gt;","end":"&lt;结束时间&gt;"}]}</pre>
-<h2>4　自动化、补传与停用</h2>
-<ol><li>将查询和上传做成重复块，依次对昨天和前天执行。每轮 Start 为 Today 减去重复索引天，结束为 Start 加 1 天。今天要看即时累计，可另加今天零点到 Now 的分支，date 使用今天。每日累计按来源、指标和日期覆盖，较旧快照不回滚。单次读数按来源、指标与开始时刻去重。相同时刻的更正覆盖旧值。</li>
-<li>「自动化」→「+」→「特定时间」→ 每天，例如 08:30 →「立即运行」或关闭运行前询问（按系统选择）→「运行快捷指令」→ 选择「同步今日健康」。先解锁手动跑一次，再测试解锁定时和锁屏定时。<b>锁屏可能无法取数</b>，失败时解锁后点快捷指令补传。可把指令添加到主屏幕。</li>
-<li>断网后重新运行，429 等一分钟，401 重新配对并替换 Pair，403 检查凭证类型，422 核对整批时间、来源、数字和单位。拒绝授权时到健康 App 的个人资料、隐私、App 与服务中检查快捷指令权限，也可检查指令详情的隐私页。空结果不代表没有运动。</li>
-<li>在网页「设置与隐私」撤销配对可立即停止旧凭证写入。再关闭 iPhone 自动化并删除含凭证的快捷指令。删除云端数据会撤销全部配对与会话，其他设备需分别清除离线副本。Apple 健康中删除的样本不会自动从网站删除，需要清空云端并重新导入所需日期。</li></ol>
-<p><a href="https://support.apple.com/guide/shortcuts/intro-to-find-and-filter-actions-apd3c845e881/ios">Apple 查找和筛选</a> · <a href="https://developer.apple.com/documentation/healthkit/hkerror/errordatabaseinaccessible">锁屏限制</a> · <a href="https://support.apple.com/guide/shortcuts/enable-or-disable-a-personal-automation-apd602971e63/ios">自动化</a></p>
-<details lang="en"><summary>English quick setup</summary><p>Deploy your own Worker first. Sign in under Settings, consent to D1 and pair. Put only the write key into a private Shortcut. Find Health Samples for yesterday, filter to one device and sum steps. Skip missing samples. POST JSON to your Worker /ingest with the Authorization header set to Bearer followed by a space and the write key. Build a samples array with the dictionary keys in the first table. Use yyyy-MM-dd for date, an ISO timestamp with offset for at, watch or phone for source and numeric steps for value. Verify ok, then tap Sync. Run this Shortcut daily via a Time of Day automation. Unlock and rerun after failure. Device availability and locked execution are unverified. Revoke in Settings.</p></details>
+<h1>连接 Apple 健康</h1>
+<p>Apple Watch → iPhone 健康 → 快捷指令 → TodayHealth AI。网页本身无法读取健康数据。当前没有经过真机验证的 iCloud 模板链接，下面的步数简版需要在 iPhone 上创建一次。实际动作名称可能随 iOS 版本变化。</p>
+<h2>1　授权</h2>
+<p>在 iPhone 打开网站点「连接 Apple Health」，确认进入独立的 HTTPS 专用站点。请收藏该站点。GitHub Pages 与独立站点各自保存本地记录，不自动搬移。选「步数」和一台来源设备。步数简版只传今天总数，按配对时的时区归日，跨时区旅行请重新配对。</p>
+<p>电脑项目目录双击「生成登录码.cmd」，按 Y 后回车。在 iPhone 上输入该窗口的登录码，并勾选同意。也可在独立站点使用自己密码管理器中的个人密钥。登录码和配对码用途不同，均限一次、5 分钟内有效。不要发送给任何人。</p>
+<h2>2　在 iPhone 创建一次 TodayHealth</h2>
+<p>点「兑换步数简版凭证」，然后「保存专用凭证文件」→「存储到文件」→「我的 iPhone」。只保存在本机私人目录，不要用聊天软件转发。文件包含有效期 90 天的写入权限。不要把个人登录密钥放进快捷指令。点「复制接收地址」。</p>
+<ol>
+<li><b>查找健康样本</b>　打开「快捷指令」点 +，命名为 <b>TodayHealth</b>。添加「查找健康样本」，类型选步数，开始日期选今天，来源限定为授权时选择的那一台手表或手机。关掉条数限制。若无法选定单一来源、区分同名设备，或无法可靠排除跨日样本，请先停止，避免重复或错日。</li>
+<li><b>计算统计数据</b>　选择上一步健康样本的数值，运算选「总和」。若系统要求，先添加「获取健康样本的详细信息」取「值」。用不带单位或千位分隔的数字。没有数据时不要手填 0。</li>
+<li><b>文件 → 从输入获取文本</b>　添加「文件」动作，点选保存的 TodayHealth-device.txt。再加「从输入获取文本」，输入选该文件。不要用快速查看或显示结果预览这个文本。</li>
+<li><b>获取 URL 内容</b>　在 URL 栏粘贴刚才复制的接收地址。若没有地址栏，在该动作前加「URL」并粘贴。展开选项，选 POST。标头只加一项，名称填 <code>Authorization</code>，值选择第 3 项文本的魔法变量，文件中已有前缀。请求体选「文件」，文件选择第 2 项的总和变量，<b>不要选择凭证文件</b>。若系统不接受数字作为文件，请先用「文本」动作仅放入总和变量，再选择该文本。无需编写 JSON 或日期变量。</li>
+<li><b>显示结果</b>　只显示最后「获取 URL 内容」的响应。确认没有把钥匙文件、配对码或账号密钥加进 URL。日常自动化可移除显示结果，避免等待点按。</li>
+</ol>
+<p>这是简版手工流程。健康样本类型、来源选择、统计值转换、文件变量及锁屏行为需真机确认。若本机动作不支持上述条件，请暂用网页记录，不要改成多设备相加。请勿分享包含凭证或指向私人文件的快捷指令。</p>
+<h2>3　首次同步和每天自动运行</h2>
+<p>解锁运行 TodayHealth，允许读取步数和向自己的专用站点发起请求。回到网页自动检查，看到接收时间、指标和条数后，再核对今天单一来源总数。手动记录优先于同步值，请在趋势中查看来源。网站的「刷新」仅拉取已经到达的记录。「立即补传」会尝试运行已创建的同名指令。</p>
+<p>「快捷指令」→「自动化」→「特定时间」→ 每天晚间 →「立即运行」→ TodayHealth。也可将该指令添加至主屏幕。在当天结束前解锁补传。简版不能跨日补传，锁屏不一定能读取，不承诺后台运行。设备断网或权限拒绝时，服务器可能完全收不到请求，旧记录不会被零值覆盖。</p>
+<details><summary>问题排查与停用</summary>
+<p>未配对或 401 时重新配对并替换文件。403 检查授权项，422 检查总和是否为纯数字。429 等一分钟再运行。手机无法联网时先恢复网络。设置中撤销配对会作废旧凭证和未使用的配对码，已同步的记录会保留。删除旧文件并停用自动化。主动退出可以清除本机同步副本，删除云端数据是单独的操作。</p>
+<p>无法获取健康权限时，请到「健康」的个人资料、隐私与 App 中检查快捷指令的权限。网站无法代替 iOS 授权。空结果和拒绝授权不总能区分。</p></details>
+<details><summary>完整版模板和苹果官方流程</summary>
+<p>完整版参考流程覆盖步数、活动能量、静息和运动分钟、静息心率、心率、HRV（SDNN）、睡眠、体重、心肺适能和训练。按本机可用类型与权限读取，不支持的项跳过。仅当作者在 Apple 快捷指令中完成制作、签名或 iCloud 分享并真机核验后，才可配置安装入口。届时点安装，第一次运行输入配对码，授予所选权限。不要安装来历不明的指令。</p>
+<a href="https://support.apple.com/guide/shortcuts/apdf01f8c054/ios">Apple 分享快捷指令</a> · <a href="https://support.apple.com/guide/shortcuts/apd58d46713f/ios">请求正文与文件</a> · <a href="https://developer.apple.com/documentation/healthkit/hkerror/errordatabaseinaccessible">锁屏限制</a></details>
+<details lang="en"><summary>English setup</summary><p>Open Connect Apple Health on your iPhone and bookmark the dedicated site. Select Steps and one watch or phone, sign in with the desktop one-time code, and consent. Redeem the steps file and save privately under On My iPhone. Copy the receiver address. No verified iCloud installer is available yet.</p><p>Create TodayHealth in Shortcuts once. Find Health Samples for steps starting today from that single source, no sample limit. Calculate Statistics → Sum. Select the private file with File → Get Text from Input. Get Contents of URL using the copied receiver address and POST. Set Authorization to the file text variable. Choose File for the request body and select the numeric sum as plain text, never the credential. Show only the response. Run unlocked, grant access and return to check the latest upload. Use Time of Day → Daily → Run Immediately. Locked runs are unverified. The basic flow only updates today. Revoke and replace the file if disclosed.</p></details>
 </main></html>

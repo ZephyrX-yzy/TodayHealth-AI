@@ -25,6 +25,9 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: npm run build
+        env:
+          VITE_API_ORIGIN: ${{ vars.TODAYHEALTH_ORIGIN }}
+          VITE_SHORTCUT_URL: ${{ vars.APPLE_SHORTCUT_URL }}
       - run: npm run check
       - uses: actions/upload-pages-artifact@v4
         with:

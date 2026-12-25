@@ -8,8 +8,8 @@ import { localDay, shift } from "../src/metrics.js";
 const safari = process.env.ENGINE === "webkit";
 const dir = safari ? "test-results/webkit" : "test-results";
 fs.mkdirSync(dir, { recursive: true });
-const server = await preview({ preview: { port: 4173, strictPort: true } });
-const svc = await service();
+const server = await preview({ preview: { port: 4187, strictPort: true } });
+const svc = await service("http://127.0.0.1:4187");
 let browser;
 try {
   browser = safari
@@ -49,7 +49,7 @@ try {
       "overflow " + page.url(),
     );
   const d = localDay();
-  await page.goto("http://127.0.0.1:4173/TodayHealth-AI/");
+  await page.goto("http://127.0.0.1:4187/TodayHealth-AI/");
   await page.waitForSelector(".hero");
   await shot("desktop-empty");
   await page.evaluate(() => navigator.serviceWorker.ready);
@@ -82,13 +82,11 @@ try {
   )
     .png()
     .toBuffer();
-  await modal
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "label.png",
-      mimeType: "image/png",
-      buffer: fixture,
-    });
+  await modal.locator("input[type=file]").setInputFiles({
+    name: "label.png",
+    mimeType: "image/png",
+    buffer: fixture,
+  });
   await modal.locator("details").waitFor({ timeout: 40000 });
   assert.match(await modal.locator("pre").textContent(), /210/);
   await click("dialog[open] button[aria-label=Close]");
@@ -98,24 +96,24 @@ try {
   await page.getByLabel("Theme").selectOption("dark");
   await page.locator(".settings form input[type=number]").first().fill("10000");
   await page.getByText("Save goals").click();
+
+  await click("[data-test=connect]");
   await page.getByLabel("Worker", { exact: true }).fill(svc.url);
-  assert.equal(
-    await page
-      .locator(".settings .stack:last-child form .primary")
-      .isDisabled(),
-    true,
-  );
+  const wizard = page.locator(".wizard[open]");
+  assert(await wizard.locator("form button").isDisabled());
   await page.getByLabel("Login key").fill(svc.keys[0]);
-  await page
-    .locator(".settings .stack")
-    .last()
-    .locator("[type=checkbox]")
-    .check();
-  await click(".settings .stack:last-child form .primary");
+  await wizard.locator(".more-metrics summary").click();
+  for (const box of await wizard.locator(".choices input").all())
+    if (!(await box.isChecked())) await box.check();
+  await page.getByLabel("Consent", { exact: true }).check();
+  await wizard.locator("form button").click();
+  const code = await wizard.locator("[data-test=pair-code]").textContent();
+  const result = await svc.post("exchange", null, { code });
+  assert.equal(result.status, 200);
+  const { key: device } = await result.json();
+  assert(device);
+  await wizard.getByRole("button", { name: "Close", exact: true }).click();
   page.on("dialog", (d) => d.accept());
-  await page.getByText("Pair Shortcut", { exact: true }).click();
-  const device = await page.getByLabel("Pair key").inputValue();
-  await page.getByText("Copied, dismiss").click();
   const samples = [];
   for (let i = 0; i < 35; i++) {
     const day = shift(d, -i);
@@ -145,8 +143,9 @@ try {
         .status,
       200,
     );
-  await page.getByText("Sync", { exact: true }).click();
-  await page.waitForSelector('summary:has-text("(6)")');
+  await page.locator(".apple > details > summary").last().click();
+  await page.getByText("Reload all", { exact: true }).click();
+  await page.waitForSelector(".apple .receipt");
   await page.getByLabel("Language").selectOption("0");
   await page.getByLabel("Theme").selectOption("light");
   await nav("today");
@@ -191,10 +190,11 @@ try {
   await shot("mobile-dark-synthetic");
   await nav("settings");
   await page.getByText("撤销配对", { exact: true }).click();
-  await page.waitForSelector('p:has-text("未配对")');
+  await page.waitForSelector('.apple:has-text("未配对")');
+  await page.locator(".apple > details > summary").last().click();
   assert.equal((await svc.post("ingest", device, { samples: [] })).status, 401);
   await page.getByText("退出并清除同步副本", { exact: true }).click();
-  await page.waitForSelector('input[aria-label="Login key"]');
+  await page.waitForSelector('.apple:has-text("尚未连接")');
   await nav("today");
   await page.getByText("—", { exact: true }).first().waitFor();
   console.log(

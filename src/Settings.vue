@@ -1,8 +1,8 @@
 <script setup>
+import AppleLink from "./AppleLink.vue";
 import { ref } from "vue";
 import {
   SlidersHorizontal,
-  Watch,
   ShieldCheck,
   Target,
   Download,
@@ -17,36 +17,16 @@ import {
   unit,
   session,
   busy,
-  device,
   ai,
-  action,
-  endpoint,
-  expiry,
   exportData,
   clearLocal,
   toast,
 } from "./store.js";
-const consent = ref(false),
-  key = ref(""),
-  selected = ref("off");
+const selected = ref("off");
 const profile = ref(JSON.parse(JSON.stringify(state.profile)));
 function save() {
   state.profile = JSON.parse(JSON.stringify(profile.value));
   toast(t("目标已更新", "Goals updated"));
-}
-function confirmAction(route) {
-  const msgs = {
-    erase: t(
-      "永久删除云端记录、撤销所有会话和配对？",
-      "Erase cloud data and revoke sessions and pairing?",
-    ),
-    pair: t(
-      "授权此快捷指令上传所选健康数据至 D1？原配对将失效。",
-      "Allow Shortcut uploads to D1 and replace previous pairing?",
-    ),
-    revoke: t("立即停用快捷指令上传？", "Stop Shortcut uploads now?"),
-  };
-  if (!msgs[route] || confirm(msgs[route])) action(route);
 }
 function wipe() {
   if (
@@ -59,10 +39,6 @@ function wipe() {
   ) {
     clearLocal();
   }
-}
-function login() {
-  action("login", key.value);
-  key.value = "";
 }
 function setAI() {
   if (
@@ -80,6 +56,7 @@ function setAI() {
 }
 </script>
 <template>
+  <AppleLink />
   <section class="grid2 settings">
     <div class="stack">
       <article class="card">
@@ -230,118 +207,6 @@ function setAI() {
       </article>
     </div>
     <div class="stack">
-      <article class="card">
-        <h2><Watch />{{ t("苹果健康同步", "Apple Health sync") }}</h2>
-        <p>
-          {{
-            t(
-              "快捷指令 → 你的 Worker → Cloudflare D1。仅上传在快捷指令中选择的指标，饮食、实验和手动记录留在本机。",
-              "Shortcut → your Worker → Cloudflare D1. Only Shortcut metrics are uploaded. Food, experiments and manual logs stay local.",
-            )
-          }}
-        </p>
-        <a
-          class="link"
-          href="./shortcuts.html"
-          target="_blank"
-          rel="noopener"
-          >{{ t("查看 iPhone 配置教程 ↗", "iPhone setup guide ↗") }}</a
-        >
-        <p>
-          {{
-            t(
-              "仅使用你控制的服务地址。服务运营者和云平台可处理数据，持登录密钥者可读写。删除后 Free 时间点恢复窗口为 7 天。锁屏自动化未实测。",
-              "Use only your own server. Operator and cloud platform can process data. Login key grants access. Free point-in-time recovery lasts 7 days. Locked runs untested.",
-            )
-          }}
-        </p>
-        <form v-if="!session" @submit.prevent="login">
-          <label
-            >{{ t("专属 Worker 地址", "Personal Worker origin")
-            }}<input
-              type="url"
-              v-model.trim="endpoint"
-              required
-              placeholder="https://…workers.dev"
-              aria-label="Worker"
-          /></label>
-          <label
-            >{{ t("个人登录密钥", "Personal login key")
-            }}<input
-              required
-              type="password"
-              autocomplete="off"
-              pattern="[0-9a-f]{64}"
-              v-model.trim="key"
-              aria-label="Login key"
-          /></label>
-          <label class="check"
-            ><input type="checkbox" required v-model="consent" />{{
-              t(
-                "我同意云端存储及在本机保留同步副本",
-                "Allow cloud storage and a local synced copy",
-              )
-            }}</label
-          >
-          <button class="primary wide" :disabled="busy || !consent">
-            {{ t("登录并同步", "Sign in and sync") }}
-          </button>
-        </form>
-        <template v-else>
-          <p>
-            {{ endpoint }}<br />{{
-              expiry
-                ? t("配对到期 ", "Paired until ") +
-                  new Date(expiry).toLocaleDateString()
-                : t("未配对", "Unpaired")
-            }}
-          </p>
-          <fieldset :disabled="busy" class="row wrap">
-            <button class="primary" @click="confirmAction('pair')">
-              {{ t("配对快捷指令", "Pair Shortcut") }}</button
-            ><button @click="action('pull')">{{ t("增量同步", "Sync") }}</button
-            ><button @click="action('resync')">
-              {{ t("全量重拉", "Reload all") }}</button
-            ><button @click="confirmAction('revoke')">
-              {{ t("撤销配对", "Revoke") }}</button
-            ><button @click="action('logout')">
-              {{
-                t("退出并清除同步副本", "Sign out and clear synced copy")
-              }}</button
-            ><button class="danger" @click="confirmAction('erase')">
-              {{ t("删除云端数据", "Erase cloud") }}
-            </button>
-          </fieldset>
-          <template v-if="device"
-            ><label
-              >{{
-                t(
-                  "一次显示，仅填入个人快捷指令，勿分享",
-                  "Shown once. Use only in your private Shortcut.",
-                )
-              }}<input
-                aria-label="Pair key"
-                type="password"
-                readonly
-                :value="device"
-                @focus="$event.target.select()" /></label
-            ><button @click="device = ''">
-              {{ t("已复制，隐藏", "Copied, dismiss") }}
-            </button></template
-          >
-        </template>
-        <details>
-          <summary>
-            {{ t("近期接收和 AI 调用", "Recent sync and AI usage") }} ({{
-              state.logs.length
-            }})
-          </summary>
-          <small v-for="(r, i) in state.logs" :key="i"
-            >{{ new Date(r.time).toLocaleString() }} · {{ r.event }} ×
-            {{ r.n }}</small
-          >
-        </details>
-      </article>
       <article class="card">
         <h2><Sparkles />{{ t("智能体隐私", "Agent privacy") }}</h2>
         <p>

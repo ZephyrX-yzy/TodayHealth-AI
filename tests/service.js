@@ -40,7 +40,8 @@ export async function service(origin = "http://127.0.0.1:4173") {
   });
   try {
     const db = await mf.getD1Database("DB");
-    await db.exec(fs.readFileSync("migrations/0001.sql", "utf8").trim());
+    for (const f of fs.readdirSync("migrations").sort())
+      await db.exec(fs.readFileSync("migrations/" + f, "utf8").trim());
     const url = (await mf.ready).origin;
     const post = (p, k, data = {}, extra = {}) =>
       fetch(url + "/" + p, {

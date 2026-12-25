@@ -9,9 +9,11 @@ if(!(Test-Path -LiteralPath 'wrangler.live.jsonc')){
 }
 $cfg=Get-Content -Raw -LiteralPath 'wrangler.live.jsonc' | ConvertFrom-Json
 if($cfg.vars.ORIGIN -ne $Origin -or $cfg.d1_databases[0].database_id -ne $DatabaseId -or $cfg.vars.FREE_PROVIDER -ne 'off'){throw 'Configuration mismatch'}
+node scripts/isolated.js
+if($LASTEXITCODE){throw 'Static package preparation failed'}
 node $wrangler d1 migrations apply DB --remote --config wrangler.live.jsonc
 if($LASTEXITCODE){throw 'Migration failed'}
-node $wrangler deploy --config wrangler.live.jsonc
+node $wrangler deploy --config wrangler.live.jsonc --no-autoconfig
 if($LASTEXITCODE){throw 'Deployment failed'}
 Get-Content -Raw -LiteralPath 'private/owners.local' | node $wrangler secret put OWNER_HASHES --config wrangler.live.jsonc
 if($LASTEXITCODE){throw 'Secret setup failed'}

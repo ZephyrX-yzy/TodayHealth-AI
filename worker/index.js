@@ -1,3 +1,4 @@
+import { authorize, dailySteps, cookie } from "./apple.js";
 import { normalize } from "../src/metrics.js";
 import { explain } from "./provider.js";
 const hash = async (s) =>
@@ -32,7 +33,7 @@ export default {
     if (
       (url.protocol !== "https:" &&
         !["localhost", "127.0.0.1"].includes(url.hostname)) ||
-      (origin && origin !== env.ORIGIN) ||
+      (origin && origin !== url.origin && origin !== env.ORIGIN) ||
       url.search
     )
       return fail(403);
@@ -44,11 +45,25 @@ export default {
       });
     if (req.method === "OPTIONS") return reply({});
     if (req.method !== "POST") return fail(405);
-    const bearer = req.headers
+    const same = origin === url.origin && url.protocol === "https:";
+    const browserKey = same
+      ? req.headers
+          .get("Cookie")
+          ?.match(/(?:^|;\s*)__Host-th=([a-f0-9]{64})(?:;|$)/)?.[1]
+      : null;
+    const headerKey = req.headers
       .get("Authorization")
       ?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-    if (!bearer) return fail(401);
-    if (req.headers.get("Content-Type")?.split(";")[0] !== "application/json")
+    const bearer = headerKey || browserKey;
+    const exchange = ["/exchange", "/redeem"].includes(path);
+    if (!bearer && !exchange) return fail(401);
+    if (path === "/redeem" && !same) return fail(403);
+    if (path === "/steps") {
+      if (!headerKey || origin) return fail(403);
+      if (Number(req.headers.get("Content-Length")) > 64) return fail(413);
+    } else if (
+      req.headers.get("Content-Type")?.split(";")[0] !== "application/json"
+    )
       return fail(415);
     const sql = (s, ...args) => env.DB.prepare(s).bind(...args);
     const limit = async (id, seconds, n) => {
@@ -65,13 +80,13 @@ export default {
     try {
       if (
         !(await limit(
-          (path === "/login" ? "login" : "ip") +
+          (exchange ? "exchange" : path === "/login" ? "login" : "ip") +
             (await hash(req.headers.get("CF-Connecting-IP") || "local")).slice(
               0,
               20,
             ),
           60,
-          path === "/login" ? 30 : 120,
+          exchange ? 10 : path === "/login" ? 30 : 120,
         ))
       )
         return fail(429);
@@ -91,35 +106,102 @@ export default {
       }
       let data;
       try {
-        data = JSON.parse(raw + decoder.decode());
+        data =
+          path === "/steps"
+            ? { steps: raw.trim() }
+            : JSON.parse(raw + decoder.decode());
         if (!data || Array.isArray(data) || typeof data !== "object")
           throw Error();
       } catch {
         return fail(400);
       }
-      const digest = await hash(bearer);
+      const digest = await hash(bearer || "");
       let owner;
-      async function issue(role, days, replace = false) {
-        const key = token(),
-          expiry = now + days * 86400000;
-        const statements = [
-          sql(
-            "INSERT INTO auth VALUES(?,?,?,?)",
-            await hash(key),
-            owner,
-            role,
-            expiry,
-          ),
-        ];
-        if (replace)
-          statements.unshift(
-            sql("DELETE FROM auth WHERE owner=? AND role=?", owner, role),
-          );
-        await env.DB.batch(statements);
-        return reply({ key, expiry, scope: (await hash(owner)).slice(0, 24) });
+      const scopeOf = async (owner) => (await hash(owner)).slice(0, 24);
+      async function signedIn(key, expiry) {
+        const scope = await scopeOf(owner);
+        if (same) {
+          headers["Set-Cookie"] = cookie(key);
+          return reply({ scope, expiry });
+        }
+        return reply({ key, scope, expiry });
       }
-      if (path === "/login") {
-        if (data.consent !== true) return fail(403);
+      async function generate(kind, permissions = null) {
+        const code = token().slice(0, 20).toUpperCase(),
+          expiry = now + 300000;
+        await env.DB.batch([
+          sql("DELETE FROM pairing WHERE expiry<=?", now),
+          sql(
+            "INSERT OR REPLACE INTO pairing(digest,owner,kind,expiry,permissions) VALUES (?,?,?,?,?)",
+            await hash(code),
+            owner,
+            kind,
+            expiry,
+            permissions,
+          ),
+        ]);
+        return reply({ code: code.match(/.{4}/g).join("-"), expiry });
+      }
+      if (exchange) {
+        const kind = path === "/exchange" ? "device" : "user";
+        const code =
+          typeof data.code === "string"
+            ? data.code.replace(/[-\s]/g, "").toUpperCase()
+            : "";
+        if (!/^[A-F0-9]{20}$/.test(code)) return fail(401);
+        if (kind === "user" && data.consent !== true) return fail(403);
+        const id = await hash(code),
+          key = token(),
+          expiry = now + (kind === "device" ? 90 : 1) * 86400000;
+        // Insert and consume inside one D1 transaction. A second concurrent request has no matching row.
+        const stmts = [];
+        if (kind === "device")
+          stmts.push(
+            sql(
+              "DELETE FROM auth WHERE role='device' AND owner IN (SELECT owner FROM pairing WHERE digest=? AND kind='device' AND expiry>?)",
+              id,
+              now,
+            ),
+          );
+        stmts.push(
+          sql(
+            "INSERT INTO auth(digest,owner,role,expiry,permissions,issued) SELECT ?,owner,kind,?,permissions,? FROM pairing WHERE digest=? AND kind=? AND expiry>? RETURNING owner,permissions",
+            await hash(key),
+            expiry,
+            now,
+            id,
+            kind,
+            now,
+          ),
+        );
+        stmts.push(
+          sql("DELETE FROM pairing WHERE digest=? AND kind=?", id, kind),
+        );
+        const results = await env.DB.batch(stmts);
+        const row = results.at(-2).results[0];
+        if (!row) return fail(401);
+        owner = row.owner;
+        if (kind === "device") {
+          const scope = JSON.parse(row.permissions);
+          if (data.stepsOnly === true && scope.metrics.includes("steps")) {
+            scope.metrics = ["steps"];
+            await sql(
+              "UPDATE auth SET permissions=? WHERE digest=?",
+              JSON.stringify(scope),
+              await hash(key),
+            ).run();
+          }
+          return reply({ key, expiry, ...scope });
+        }
+        return await signedIn(key, expiry);
+      }
+      if (["/login", "/login-code"].includes(path)) {
+        if (data.consent !== true || !headerKey) return fail(403);
+        if (
+          origin &&
+          ((!same && url.protocol === "https:") || path === "/login-code")
+        )
+          return fail(403);
         const accounts = JSON.parse(env.OWNER_HASHES || "{}");
         owner = Object.keys(accounts).find((id) => accounts[id] === digest);
         if (!owner) return fail(401);
@@ -132,47 +214,97 @@ export default {
             now - 30 * 86400000,
           ),
         ]);
-        return await issue("user", 1);
+        if (path === "/login-code") return await generate("user");
+        const key = token(),
+          expiry = now + 86400000;
+        await sql(
+          "INSERT INTO auth(digest,owner,role,expiry,issued) VALUES(?,?,'user',?,?)",
+          await hash(key),
+          owner,
+          expiry,
+          now,
+        ).run();
+        return await signedIn(key, expiry);
       }
       const auth = await sql(
-        "SELECT owner,role FROM auth WHERE digest=? AND expiry>?",
+        "SELECT owner,role,permissions,issued FROM auth WHERE digest=? AND expiry>?",
         digest,
         now,
       ).first();
       if (!auth) return fail(401);
       owner = auth.owner;
-      if (auth.role !== (path === "/ingest" ? "device" : "user"))
+      if (
+        auth.role !==
+        (["/ingest", "/steps", "/status"].includes(path) ? "device" : "user")
+      )
         return fail(403);
-      const log = (event, n) =>
+      const prefs = auth.permissions ? JSON.parse(auth.permissions) : null;
+      const log = (event, n, metrics = []) =>
         sql(
-          "INSERT INTO log(owner,time,event,n) VALUES(?,?,?,?)",
+          "INSERT INTO log(owner,time,event,n,metrics) VALUES(?,?,?,?,?)",
           owner,
           now,
           event,
           n,
+          JSON.stringify(metrics),
         );
       switch (path) {
-        case "/pair":
+        case "/pair": {
           if (data.consent !== true) return fail(403);
-          return await issue("device", 90, true);
+          let permissions;
+          try {
+            permissions = authorize(data);
+          } catch {
+            return fail(422);
+          }
+          return await generate("device", permissions);
+        }
         case "/revoke":
-          await sql(
-            "DELETE FROM auth WHERE owner=? AND role='device'",
-            owner,
-          ).run();
+          await env.DB.batch([
+            sql("DELETE FROM auth WHERE owner=? AND role='device'", owner),
+            sql("DELETE FROM pairing WHERE owner=? AND kind='device'", owner),
+          ]);
           break;
         case "/logout":
-          await sql("DELETE FROM auth WHERE digest=?", digest).run();
+          await env.DB.batch([
+            sql("DELETE FROM auth WHERE digest=?", digest),
+            sql("DELETE FROM pairing WHERE owner=?", owner),
+          ]);
+          headers["Set-Cookie"] = cookie("");
           break;
         case "/erase":
           if (data.erase !== true) return fail(400);
+          headers["Set-Cookie"] = cookie("");
           await env.DB.batch(
-            ["auth", "samples", "log"].map((t) =>
+            ["auth", "samples", "log", "pairing"].map((t) =>
               sql("DELETE FROM " + t + " WHERE owner=?", owner),
             ),
           );
           break;
+        case "/status": {
+          if (!["empty", "denied", "failed"].includes(data.state))
+            return fail(400);
+          await log(data.state, 0).run();
+          return reply({ ok: true });
+        }
+        case "/steps":
         case "/ingest": {
+          if (path === "/steps") {
+            if (!prefs?.metrics.includes("steps")) return fail(403);
+            if (!data.steps || data.steps === "0") {
+              await log("empty", 0).run();
+              return reply({
+                ok: false,
+                message: "没有有效步数，未写入。请检查权限与数据来源。",
+              });
+            }
+            try {
+              data.samples = [dailySteps(data.steps, prefs, now)];
+            } catch {
+              await log("invalid", 0).run();
+              return fail(422);
+            }
+          }
           if (
             !Array.isArray(data.samples) ||
             !data.samples.length ||
@@ -185,6 +317,18 @@ export default {
           } catch {
             await log("invalid", 0).run();
             return fail(422);
+          }
+          if (
+            prefs &&
+            rows.some(
+              (r) =>
+                !prefs.metrics.includes(r.k) ||
+                (["steps", "active", "rest", "exercise"].includes(r.k) &&
+                  r.source !== prefs.source),
+            )
+          ) {
+            await log("denied", 0).run();
+            return fail(403);
           }
           // REPLACE allocates a new monotonic sequence only for a changed non-stale row.
           const queries = rows.map((r) => {
@@ -204,35 +348,44 @@ export default {
           });
           const out = await env.DB.batch([
             ...queries,
-            log("received", rows.length),
+            log("received", rows.length, [...new Set(rows.map((x) => x.k))]),
           ]);
           return reply({
             ok: true,
             received: rows.length,
+            message: "已接收 " + rows.length + " 条记录",
             changed: out.slice(0, -1).filter((x) => x.meta.changes > 0).length,
           });
         }
         case "/pull": {
           const c = data.cursor ?? 0;
           if (!Number.isSafeInteger(c) || c < 0) return fail(400);
-          const [page, logs, device] = await env.DB.batch([
+          const [page, logs, device, recent] = await env.DB.batch([
             sql(
               "SELECT seq,body FROM samples WHERE owner=? AND seq>? ORDER BY seq LIMIT 201",
               owner,
               c,
             ),
             sql(
-              "SELECT time,event,n FROM log WHERE owner=? ORDER BY id DESC LIMIT 20",
+              "SELECT time,event,n,metrics FROM log WHERE owner=? ORDER BY id DESC LIMIT 20",
               owner,
             ),
             sql(
-              "SELECT expiry FROM auth WHERE owner=? AND role='device' AND expiry>?",
+              "SELECT expiry,issued,permissions FROM auth WHERE owner=? AND role='device' AND expiry>?",
               owner,
               now,
+            ),
+            sql(
+              "SELECT time,event,n,metrics FROM log WHERE owner=? AND event='received' ORDER BY id DESC LIMIT 1",
+              owner,
             ),
           ]);
           const rows = page.results.slice(0, 200);
           return reply({
+            scope: await scopeOf(owner),
+            issued: device.results[0]?.issued,
+            permissions: JSON.parse(device.results[0]?.permissions || "null"),
+            recent: recent.results[0],
             cursor: rows.at(-1)?.seq ?? c,
             more: page.results.length > 200,
             records: rows.map((r) => JSON.parse(r.body)),

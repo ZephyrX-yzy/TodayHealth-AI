@@ -9,7 +9,6 @@ import {
   Flame,
   ChevronRight,
   Sparkles,
-  RefreshCw,
   Watch,
   ArrowUpRight,
   Timer,
@@ -27,11 +26,9 @@ import {
   progress,
   goal,
   report,
-  session,
-  action,
-  busy,
 } from "./store.js";
 import { range, shift } from "./metrics.js";
+import AppleLink from "./AppleLink.vue";
 import Chart from "./Chart.vue";
 import Landscape from "./Landscape.vue";
 const emit = defineEmits(["go", "add"]);
@@ -48,9 +45,6 @@ const yesterday = (k) => {
   return old != null && v != null ? diff(v - old) : "—";
 };
 const trend = ref("steps");
-const receipt = computed(() =>
-  state.logs.find((x) => ["received", "invalid"].includes(x.event)),
-);
 const pct = computed(() =>
   day.value.v.total
     ? Math.min(100, (100 * day.value.v.active) / day.value.v.total)
@@ -58,6 +52,7 @@ const pct = computed(() =>
 );
 </script>
 <template>
+  <AppleLink compact />
   <section class="topgrid">
     <article class="hero">
       <Landscape />
@@ -114,8 +109,9 @@ const pct = computed(() =>
           }"
         >
           <div>
-            <small>{{ label("total") }}</small
-            ><strong>{{ fmt(day.v.total) }}</strong
+            <small>{{ label("total") }}</small><strong>{{
+              fmt(day.v.total)
+            }}</strong
             ><small>kcal</small>
           </div>
         </div>
@@ -170,8 +166,7 @@ const pct = computed(() =>
           day.v[k] == null
             ? t("点击记录", "Log now")
             : t("较昨日 ", "Yesterday ") + yesterday(k)
-        }}</small
-        ><Chart mini :k="k" :dates="dates" />
+        }}</small><Chart mini :k="k" :dates="dates" />
       </div>
     </button>
   </section>
@@ -202,8 +197,7 @@ const pct = computed(() =>
         </select>
       </div>
       <div class="row">
-        <b class="number">{{ fmt(report(trend, 7).now.avg) }}</b
-        ><small
+        <b class="number">{{ fmt(report(trend, 7).now.avg) }}</b><small
           >{{ unit(trend) }} · {{ t("日均", "daily mean") }}　{{
             t("前 30 天基线", "Prior 30d")
           }}
@@ -240,33 +234,17 @@ const pct = computed(() =>
         <strong>{{ t("查看本地分析", "Explore insights") }} →</strong>
       </button>
       <article class="card connect">
-        <div class="spread">
-          <h2><Watch />{{ t("Apple 健康", "Apple Health") }}</h2>
-          <button
-            class="link"
-            :disabled="busy"
-            @click="session ? action('pull') : emit('go', 4)"
-          >
-            <RefreshCw />{{ session ? t("同步", "Sync") : t("设置", "Set up") }}
-          </button>
-        </div>
-        <small>{{
-          busy
-            ? t("正在同步…", "Syncing…")
-            : state.sync === "error"
-              ? t("检查失败，请重试", "Check failed. Retry.")
-              : receipt
-                ? (receipt.event === "invalid"
-                    ? t("接收失败", "Rejected")
-                    : t("已接收", "Received")) +
-                  " · " +
-                  new Date(receipt.time).toLocaleString()
-                : t("尚未收到快捷指令数据", "No Shortcut data received")
-        }}</small>
-        <small v-if="state.last"
-          >{{ t("上次拉取", "Last pull") }} ·
-          {{ new Date(state.last).toLocaleString() }}</small
-        >
+        <h2><Watch />Apple Health</h2>
+        <small
+          >{{ t("上次网站拉取", "Last site refresh") }} ·
+          {{
+            state.last
+              ? new Date(state.last).toLocaleString()
+              : t("暂无记录", "No history")
+          }}</small
+        ><button class="link" @click="emit('go', 4)">
+          {{ t("连接与隐私", "Connection & privacy") }} <ChevronRight />
+        </button>
       </article>
     </div>
   </section>
