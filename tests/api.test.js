@@ -152,7 +152,7 @@ test("Workers AI multi-turn, consent, minimal trends and safe fallback", async (
   assert.equal(sent.messages.length, 4);
   assert.equal(sent.messages[2].content, history[0].answer);
   assert.match(sent.messages[0].content, /Steps.*higher/);
-  assert.doesNotMatch(JSON.stringify(sent), /5432|1234|secret/);
+  assert.doesNotMatch(JSON.stringify(sent), /5432|1234|secret|enough/);
   assert.equal(
     (await run({ ...turn, history: Array(4).fill(history[0]) })).reason,
     "input",
@@ -183,6 +183,9 @@ test("Workers AI multi-turn, consent, minimal trends and safe fallback", async (
   for (const response of [
     "昨天走了123步",
     "你患有肺炎",
+    "本周步数比前期提升，已达足够健康水平。",
+    "运动量达标。",
+    "You have reached your goal.",
     "请服用此药",
     "CHANGE",
     "<think>",
