@@ -201,6 +201,19 @@ try {
     "controlled",
     await page.evaluate(() => !!navigator.serviceWorker.controller),
   );
+  // Emulate a browser evicting assets after switching origins.
+  await page.evaluate(async () => {
+    for (const k of await caches.keys())
+      if (k.startsWith("todayhealth-ai-")) await caches.delete(k);
+  });
+  await page.reload();
+  await page.waitForSelector(".hero");
+  await page.waitForFunction(async () => {
+    const names = await caches.keys();
+    const k = names.find((id) => id.startsWith("todayhealth-ai-"));
+    return k && (await (await caches.open(k)).keys()).length >= 16;
+  });
+  console.log("PASS static cache eviction and self-repair");
   await ctx.setOffline(true);
   await page.reload();
   await page.waitForSelector('.hero:has-text("7,201")');
