@@ -161,7 +161,8 @@ watch(session, (s) => {
 });
 let timer, checking;
 onMounted(() => {
-  if (!outside && location.hash === "#connect" && !state.scope) open();
+  if (outside) return;
+  if (location.hash === "#connect" && !state.scope) open();
   if (location.hash === "#connect" && state.scope)
     history.replaceState(null, "", location.pathname);
   timer = setInterval(() => {
@@ -438,6 +439,7 @@ async function copyURL() {
       }}</a>
     </template>
     <dialog
+      v-if="!outside"
       ref="dialog"
       class="wizard"
       @cancel.prevent="close"
