@@ -1,0 +1,9 @@
+CREATE TABLE auth (digest TEXT PRIMARY KEY, owner TEXT NOT NULL, role TEXT NOT NULL, expiry INTEGER NOT NULL);
+CREATE INDEX auth_scope ON auth(owner,role);
+CREATE TABLE samples (seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, identity TEXT NOT NULL, stamp INTEGER NOT NULL, body TEXT NOT NULL, UNIQUE(owner,identity));
+CREATE INDEX changes ON samples(owner,seq);
+CREATE TABLE limits (key TEXT PRIMARY KEY, amount INTEGER NOT NULL, expires INTEGER NOT NULL);
+CREATE INDEX ttl ON limits(expires);
+CREATE TABLE log (id INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT NOT NULL,time INTEGER NOT NULL,event TEXT NOT NULL,n INTEGER NOT NULL);
+CREATE INDEX history ON log(owner,id);
+
