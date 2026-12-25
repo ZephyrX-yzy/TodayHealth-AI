@@ -338,7 +338,9 @@ async function copyURL() {
           v-if="outside && server"
           class="primary applebtn"
           :href="isolated"
-          rel="noreferrer"
+          target="_blank"
+          rel="noopener noreferrer"
+          :title="t('在新标签页打开独立登录站点','Open the isolated site in a new tab')"
           >{{ t("连接 Apple Health", "Connect Apple Health") }}<ChevronRight
         /></a>
         <small v-else-if="outside">{{
