@@ -159,11 +159,30 @@ export const installation =
     ? shortcutLink
     : "";
 export const launch = "shortcuts://run-shortcut?name=TodayHealth";
+export function setAI(mode) {
+  if (mode === ai.value) return;
+  if (mode === "off") {
+    ai.value = mode;
+    return;
+  }
+  if (!session.value) return;
+  if (
+    mode === "summary" &&
+    !confirm(
+      t(
+        "允许在本页面向 Cloudflare 发送所问指标、统计周期、变化方向与覆盖等级？不附加日期、测量值或原始记录。切换模式会清空对话。",
+        "Share metric, period, direction and coverage with Cloudflare on this page? No dates, values or raw records attached. Switching modes clears chat.",
+      ),
+    )
+  )
+    return;
+  if (mode === "summary" || mode === "general") ai.value = mode;
+}
 export async function api(route, body = {}, key = session.value) {
   if (!secure && !(local && /^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint.value)))
     throw Error("URL");
   const ctrl = new AbortController(),
-    timer = setTimeout(() => ctrl.abort(), 12000);
+    timer = setTimeout(() => ctrl.abort(), route === "ai" ? 19000 : 12000);
   try {
     const headers = { "Content-Type": "application/json" };
     if (key && key !== "cookie") headers.Authorization = "Bearer " + key;
@@ -233,6 +252,7 @@ export async function action(route, key = "", quiet = false) {
       const scope = endpoint.value + "#" + r.scope;
       if (state.scope !== scope) forget();
       state.scope = scope;
+      ai.value = "off";
       session.value = secure ? "cookie" : r.key;
     } else if (route === "logout" || route === "erase") {
       await api(route, { erase: route === "erase" });

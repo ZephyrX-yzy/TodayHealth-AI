@@ -211,7 +211,7 @@ const syncText = computed(() =>
         <button @click="session ? action('pull') : go(4)" :disabled="busy">
           <RefreshCw />{{ syncText }}
         </button>
-        <span>TodayHealth AI · 1.1</span>
+        <span>TodayHealth AI · 1.2</span>
       </footer>
     </main>
     <dialog ref="modal">

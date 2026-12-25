@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   Sparkles,
   ArrowUpRight,
@@ -7,6 +7,7 @@ import {
   Send,
   FlaskConical,
 } from "lucide-vue-next";
+import { trend, publicQuestion } from "./chat.js";
 import { question, compare, fields, beforeAfter, shift } from "./metrics.js";
 import {
   state,
@@ -21,6 +22,12 @@ import {
   report,
   session,
   ai,
+  setAI,
+  server,
+  secure,
+  local,
+  action,
+  busy,
   api,
   online,
 } from "./store.js";
@@ -69,53 +76,93 @@ function describe(a) {
       : t(" · 无基线", " · No baseline"))
   );
 }
-async function ask() {
-  asked.value = question(q.value, date.value);
+const code = ref("");
+async function login() {
+  const value = code.value.trim();
+  code.value = "";
+  if (value) await action("login", value);
+}
+const history = ref([]);
+const modes = {
+  off: ["仅本地", "Local only"],
+  general: ["AI 普通问答", "AI chat"],
+  summary: ["AI 授权复盘", "AI review"],
+};
+function clearChat() {
+  history.value = [];
+  asked.value = null;
+  status.value = q.value = "";
+}
+watch([ai, session, () => state.scope], clearChat, { flush: "sync" });
+async function ask(review = false) {
+  const text = q.value.trim();
+  if (!text || thinking.value) return;
+  asked.value = question(text, date.value);
   const a = result.value;
   status.value = t("本地分析", "Local analysis");
-  if (!a || a.delta == null || ai.value === "off") return;
+  if (ai.value === "off") return;
   if (!session.value || !online.value) {
     status.value += t(" · 离线或未登录", " · Offline or signed out");
     return;
   }
+  const prompt = publicQuestion(text);
+  if (!prompt) {
+    status.value += t(
+      " · 未发送。请去掉个人信息、数字和特殊符号。",
+      " · Not sent. Remove private details, numbers and symbols.",
+    );
+    return;
+  }
+  const consent = ai.value === "summary";
+  const rows = review ? analysis.value : a ? [a] : [];
+  if (consent && rows.length && !rows.some((r) => r.now.count)) {
+    status.value += t(
+      " · 所选时段无记录，未发送。",
+      " · No records in this period. Not sent.",
+    );
+    return;
+  }
+  const previous = history.value;
   thinking.value = true;
   try {
     const r = await api("ai", {
-      provider: ai.value,
-      direction: a.delta === 0 ? "flat" : a.delta > 0 ? "higher" : "lower",
-      coverage: a.adequate ? "enough" : "limited",
-      consent: true,
+      provider: "cloudflare",
+      question: prompt,
+      history: previous,
+      consent,
+      ...(consent && rows.length
+        ? { summary: rows.filter((r) => r.now.count).map(trend) }
+        : {}),
     });
+    if (previous !== history.value) return;
+    if (r.mode !== "cloudflare" || !r.answer) throw Error(r.reason);
+    history.value = [...previous, { question: prompt, answer: r.answer }].slice(
+      -3,
+    );
+    q.value = "";
     status.value =
-      r.mode === "local"
-        ? t(
-            "本地分析 · 云服务未开放或不可用",
-            "Local · cloud disabled or unavailable",
-          ) +
-          " (" +
-          r.reason +
-          ")"
-        : r.mode +
-          " · " +
-          {
-            COVERAGE: t(
-              "覆盖有限，补齐缺失日后再比较。",
-              "Limited coverage. Fill missing days before comparing.",
-            ),
-            CHANGE: t(
-              "两段均值有差异，建议核对测量时段。",
-              "Means differ. Check measurement times.",
-            ),
-            STEADY: t(
-              "均值一致，仍可查看每天的波动。",
-              "Equal means can hide day-to-day variation.",
-            ),
-          }[r.tag];
+      consent && rows.length
+        ? t("AI · 仅分享趋势", "AI · Trends shared")
+        : t("AI · 未附加统计", "AI · No statistics attached");
   } catch (e) {
-    status.value = t("已回退本地分析 · ", "Local fallback · ") + e.message;
+    if (previous !== history.value) return;
+    status.value =
+      t("已回退本地分析 · ", "Local fallback · ") +
+      (["429", "quota"].includes(e.message)
+        ? t("限流或额度用尽", "Rate or quota limit")
+        : e.name === "AbortError" || e.message === "timeout"
+          ? t("请求超时", "Timed out")
+          : t("云端回答不可用", "Cloud answer unavailable"));
   } finally {
     thinking.value = false;
   }
+}
+function reviewPeriod() {
+  q.value =
+    n.value === 1
+      ? t("请复盘今天的健康趋势。", "Review today's health trends.")
+      : t("请复盘最近一周的健康趋势。", "Review this week's health trends.");
+  ask(true);
 }
 function addEvent() {
   if (!activity.value || eventDay.value > today.value) return;
@@ -131,10 +178,70 @@ function addEvent() {
 <template>
   <article class="card insight">
     <h2><Sparkles />{{ t("问问你的健康记录", "Ask about your data") }}</h2>
-    <form class="row" @submit.prevent="ask">
+    <div v-if="session">
+      <small>{{
+        t(
+          "Cloudflare 接收问题与最近三轮对话，授权复盘另附趋势。请勿输入身份信息、密钥或测量值。",
+          "Cloudflare receives your question and up to three prior turns. Reviews add anonymous trends. Do not enter identifying details, keys or measurements.",
+        )
+      }}</small>
+      <div class="segment">
+        <button
+          v-for="(names, mode) in modes"
+          :key="mode"
+          :aria-pressed="ai === mode"
+          :disabled="thinking"
+          @click="setAI(mode)"
+        >
+          {{ t(...names) }}
+        </button>
+      </div>
+    </div>
+    <a
+      v-else-if="server && !secure && !local"
+      :href="server + '/TodayHealth-AI/#agent'"
+      target="_blank"
+      rel="noopener noreferrer"
+      >{{ t("在专用站点打开 AI 对话", "Open private AI chat") }}</a
+    >
+    <form v-else-if="secure" @submit.prevent="login">
+      <small>{{
+        t(
+          "在电脑运行「生成登录码.cmd」。登录会恢复已同步记录，不会开启 AI 或配对设备。",
+          "Run the login-code launcher. Signing in restores synced data without enabling AI or pairing a device.",
+        )
+      }}</small>
+      <div class="row">
+        <input
+          type="password"
+          autocomplete="off"
+          required
+          v-model="code"
+          maxlength="64"
+          :placeholder="
+            t('一次性登录码或个人密钥', 'One-time code or personal key')
+          "
+          aria-label="Login key"
+        />
+        <button class="primary" :disabled="busy || !online">
+          {{ t("登录", "Sign in") }}
+        </button>
+      </div>
+    </form>
+    <div aria-live="polite" style="overflow-wrap: anywhere">
+      <div class="answer" v-for="(turn, i) in history" :key="i">
+        <strong>{{ turn.question }}</strong>
+        <p style="white-space: pre-wrap">{{ turn.answer }}</p>
+      </div>
+    </div>
+    <button v-if="history.length" :disabled="thinking" @click="clearChat">
+      {{ t("清空对话", "Clear chat") }}
+    </button>
+    <form class="row" @submit.prevent="ask()">
       <input
         required
         maxlength="140"
+        :disabled="thinking"
         v-model="q"
         :placeholder="
           t('最近一周我的睡眠怎么样？', 'How was my sleep this week?')
@@ -181,7 +288,7 @@ function addEvent() {
         }}
       </p>
     </div>
-    <p v-else-if="asked">
+    <p v-else-if="asked && ai === 'off'">
       {{
         t(
           "请指定要查的指标，例如步数、体重、睡眠或 HRV。",
@@ -189,7 +296,7 @@ function addEvent() {
         )
       }}
     </p>
-    <small>{{
+    <small role="status">{{
       thinking
         ? t("解释中…", "Explaining…")
         : status ||
@@ -220,6 +327,18 @@ function addEvent() {
           t("与此前 30 天的有效日均值比较", "Compared with prior 30-day mean")
         }}
       </p>
+      <button
+        v-if="ai === 'summary'"
+        class="primary"
+        :disabled="thinking"
+        @click="reviewPeriod"
+      >
+        {{
+          n === 1
+            ? t("AI 解读今日", "AI daily review")
+            : t("AI 解读本周", "AI weekly review")
+        }}
+      </button>
       <button
         v-for="a in analysis"
         :key="a.k"

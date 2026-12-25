@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { service } from "./service.js";
+import { publicQuestion, trend } from "../src/chat.js";
 import { explain } from "../worker/provider.js";
 test("isolated workerd + D1 authentication, pairing, replay, pagination, revocation, erasure", async (t) => {
   const { keys, db, post, stop } = await service();
@@ -101,42 +102,95 @@ test("isolated workerd + D1 authentication, pairing, replay, pagination, revocat
   await get("logout", b);
   await status(401, "pull", b);
 });
-test("AI fails closed on quota, unsupported provider, hallucination, timeout", async () => {
-  const env = {
-    FREE_ONLY: "verified",
-    FREE_PROVIDER: "groq",
-    GROQ_KEY: "fake",
-  };
+test("Workers AI multi-turn, consent, minimal trends and safe fallback", async () => {
   const body = {
-    provider: "groq",
-    consent: true,
-    direction: "higher",
-    coverage: "enough",
+    provider: "cloudflare",
+    question: "怎样保持运动习惯？",
+    consent: false,
   };
-  const check = (fn) => explain(env, body, fn, 20);
+  let sent;
+  const run = async (data, fn, timeout = 100) =>
+    explain(
+      {
+        FREE_ONLY: "verified",
+        FREE_PROVIDER: "cloudflare",
+        AI: {
+          run:
+            fn ||
+            (async (model, options) => {
+              sent = { model, ...options };
+              return {
+                choices: [{ message: { content: "可以尝试每天饭后散步。" } }],
+              };
+            }),
+        },
+      },
+      data,
+      timeout,
+    );
+  assert.equal((await run(body)).answer, "可以尝试每天饭后散步。");
+  assert.equal(sent.messages.length, 2);
+  assert.match(sent.model, /gpt-oss-20b/);
+  const item = trend({
+    k: "steps",
+    now: { n: 7, count: 6, avg: 5432 },
+    base: { n: 30 },
+    delta: 1234,
+    adequate: true,
+  });
+  const summary = [{ ...item, raw: "secret" }];
+  assert.equal((await run({ ...body, summary })).mode, "local");
+  const history = [{ question: body.question, answer: "每天散步。" }];
+  const turn = {
+    ...body,
+    question: "为什么呢？",
+    consent: true,
+    summary,
+    history,
+  };
+  assert.equal((await run(turn)).mode, "cloudflare");
+  assert.equal(sent.messages.length, 4);
+  assert.equal(sent.messages[2].content, history[0].answer);
+  assert.match(sent.messages[0].content, /Steps.*higher/);
+  assert.doesNotMatch(JSON.stringify(sent), /5432|1234|secret/);
   assert.equal(
-    (await check(() => new Response("", { status: 429 }))).reason,
+    (await run({ ...turn, history: Array(4).fill(history[0]) })).reason,
+    "input",
+  );
+  for (const question of [
+    "我叫小明",
+    "今天走了5432步",
+    "a".repeat(64),
+    "ＡＢＣＤ-ＢＣＤＥ-ＡＢＣＤ-ＡＢＣＤ-ＡＢＣＤ",
+    "me@example.org",
+  ]) {
+    assert.equal(publicQuestion(question), "");
+    assert.equal((await run({ ...body, question })).mode, "local");
+  }
+  assert.ok(publicQuestion("我的 HRV 相比过去 30 天变化了多少？"));
+  assert.equal(
+    (
+      await run(body, async () => {
+        throw Error("429");
+      })
+    ).reason,
     "quota",
   );
-  assert.equal((await check(() => new Promise(() => {}))).mode, "local");
   assert.equal(
-    (
-      await check(() =>
-        Response.json({ choices: [{ message: { content: "123" } }] }),
-      )
-    ).reason,
-    "invalid",
+    (await run(body, () => new Promise(() => {}), 10)).reason,
+    "timeout",
   );
-  assert.equal(
-    (
-      await check(() =>
-        Response.json({ choices: [{ message: { content: "CHANGE" } }] }),
-      )
-    ).tag,
+  for (const response of [
+    "昨天走了123步",
+    "你患有肺炎",
+    "请服用此药",
     "CHANGE",
-  );
-  assert.equal(
-    (await explain(env, { ...body, provider: "cloudflare" })).reason,
-    "disabled",
-  );
+    "<think>",
+  ]) {
+    assert.equal(
+      (await run(body, async () => ({ response }))).reason,
+      "invalid",
+    );
+  }
+  assert.equal((await explain({}, body)).reason, "disabled");
 });

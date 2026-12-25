@@ -18,11 +18,12 @@ import {
   session,
   busy,
   ai,
+  setAI,
   exportData,
   clearLocal,
   toast,
 } from "./store.js";
-const selected = ref("off");
+const selected = ref(ai.value);
 const profile = ref(JSON.parse(JSON.stringify(state.profile)));
 function save() {
   state.profile = JSON.parse(JSON.stringify(profile.value));
@@ -39,20 +40,6 @@ function wipe() {
   ) {
     clearLocal();
   }
-}
-function setAI() {
-  if (
-    selected.value === "off" ||
-    confirm(
-      t(
-        "允许发送变化方向和覆盖情况给 ",
-        "Allow trend direction and coverage to be sent to ",
-      ) +
-        selected.value +
-        "?",
-    )
-  )
-    ai.value = selected.value;
 }
 </script>
 <template>
@@ -212,18 +199,23 @@ function setAI() {
         <p>
           {{
             t(
-              "本机统计默认开启。外部服务只接收匿名方向和覆盖等级，不发送原文或数值。需服务器核准免费计划，仅本次登录有效。",
-              "Local statistics by default. Share only direction and coverage categories, no question or values. Requires verified free plan. Session only.",
+              "默认仅本地。普通问答向 Cloudflare 发送问题和最近三轮对话。授权复盘另发去标识趋势。请勿输入个人信息、密钥或原始记录。本次页面有效。",
+              "Local by default. Cloudflare receives your question and up to three prior turns. Reviews add anonymous trends with permission. Never type private details or keys. This page session only.",
             )
           }}
         </p>
         <select :disabled="!session" v-model="selected" aria-label="Provider">
           <option value="off">{{ t("仅本地", "Local only") }}</option>
-          <option>cloudflare</option>
-          <option>groq</option>
-          <option>siliconflow</option>
+          <option value="general">{{ t("AI 普通问答", "AI chat") }}</option>
+          <option value="summary">{{ t("AI 授权复盘", "AI review") }}</option>
         </select>
-        <button :disabled="!session" @click="setAI">
+        <button
+          :disabled="!session"
+          @click="
+            setAI(selected);
+            selected = ai;
+          "
+        >
           {{ t("应用", "Apply") }}
         </button>
         · {{ ai }}
