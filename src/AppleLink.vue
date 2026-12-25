@@ -8,7 +8,6 @@ import {
   X,
   RefreshCw,
   ShieldCheck,
-  Download,
 } from "lucide-vue-next";
 import {
   state,
@@ -45,9 +44,11 @@ const dialog = ref(),
   source = ref("watch"),
   selected = ref(["steps"]),
   started = ref(0),
-  file = ref(null),
-  copied = ref(false);
+  installed = ref(local);
 const granted = ref([]);
+const progress = computed(() =>
+  step.value === 1 && installed.value ? 2 : step.value,
+);
 const metrics = [
   "steps",
   "active",
@@ -120,31 +121,20 @@ const isolated = server + import.meta.env.BASE_URL + "#connect";
 function time(v) {
   return new Date(v).toLocaleString();
 }
-function open() {
+function open(replace = false) {
   consent.value = false;
   input.value = "";
   error.value = "";
   step.value = 1;
-  selected.value = permissions.value?.metrics || ["steps"];
+  selected.value = local ? permissions.value?.metrics || ["steps"] : ["steps"];
   source.value = permissions.value?.source || "watch";
   if (code.value && left.value > 0) {
     step.value = 2;
     selected.value = granted.value;
-  } else if (file.value) step.value = 3;
+  } else if (current.value && replace !== true) step.value = 3;
   dialog.value.showModal();
 }
 function close() {
-  if (
-    file.value &&
-    !confirm(
-      t(
-        "凭证尚未保存，关闭后需重新配对。继续吗？",
-        "Unsaved credential. Closing requires re-pairing. Continue?",
-      ),
-    )
-  )
-    return;
-  file.value = null;
   input.value = "";
   dialog.value.close();
   if (location.hash === "#connect")
@@ -153,18 +143,19 @@ function close() {
 function clearPair() {
   code.value = "";
   expires.value = 0;
-  file.value = null;
   started.value = 0;
 }
 watch(session, (s) => {
-  if (!s) clearPair();
+  if (!s) {
+    clearPair();
+    step.value = 1;
+    consent.value = false;
+  }
 });
 let timer, checking;
 onMounted(() => {
   if (outside) return;
-  if (location.hash === "#connect" && !state.scope) open();
-  if (location.hash === "#connect" && state.scope)
-    history.replaceState(null, "", location.pathname);
+  if (location.hash === "#connect") open();
   timer = setInterval(() => {
     clock.value = Date.now();
     if (!left.value && code.value) code.value = "";
@@ -190,6 +181,15 @@ onBeforeUnmount(() => {
   clearPair();
 });
 watch(issued, (v, prev) => {
+  if (
+    v &&
+    v !== prev &&
+    step.value === 1 &&
+    !installed.value &&
+    !consent.value &&
+    dialog.value?.open
+  )
+    step.value = 3;
   if (v && v !== prev && v >= started.value && step.value === 2) {
     code.value = "";
     step.value = 3;
@@ -208,7 +208,7 @@ async function resume() {
 }
 async function pair() {
   error.value = "";
-  if (!selected.value.length || !consent.value) return;
+  if (!installed.value || !selected.value.length || !consent.value) return;
   working.value = true;
   try {
     if (!session.value) {
@@ -220,8 +220,8 @@ async function pair() {
       current.value &&
       !confirm(
         t(
-          "新配对兑换后，旧设备将停止上传。继续吗？",
-          "Redeeming a new code will revoke the previous device. Continue?",
+          "换设备时，兑换新码会停用旧设备。同一台 iPhone 请先撤销再配对。继续换设备吗？",
+          "Replacing a device revokes the old one on redemption. To repair this iPhone, revoke first. Change devices?",
         ),
       )
     )
@@ -229,7 +229,7 @@ async function pair() {
     const r = await api("pair", {
       consent: true,
       metrics: selected.value,
-      source: source.value,
+      source: local ? source.value : "health",
       zone,
     });
     clearPair();
@@ -242,45 +242,6 @@ async function pair() {
     error.value = failure(e);
   } finally {
     working.value = false;
-  }
-}
-async function prepareFile() {
-  working.value = true;
-  error.value = "";
-  try {
-    const r = await api("exchange", { code: code.value, stepsOnly: true }, "");
-    code.value = "";
-    file.value = new File(["Bearer " + r.key], "TodayHealth-device.txt", {
-      type: "text/plain",
-    });
-    step.value = 3;
-    await action("pull", "", true);
-  } catch (e) {
-    error.value = failure(e);
-  } finally {
-    working.value = false;
-  }
-}
-async function saveFile() {
-  const f = file.value;
-  if (!f) return;
-  try {
-    if (navigator.canShare?.({ files: [f] }))
-      await navigator.share({ files: [f] });
-    else {
-      const u = URL.createObjectURL(f),
-        a = document.createElement("a");
-      a.href = u;
-      a.download = f.name;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(u), 15000);
-    }
-    file.value = null;
-  } catch {
-    error.value = t(
-      "未保存，请重试或重新配对。",
-      "Not saved. Retry or pair again.",
-    );
   }
 }
 async function manage(route) {
@@ -304,18 +265,16 @@ async function manage(route) {
     )
   )
     return;
-  if ((await action(route)) && ["logout", "erase", "revoke"].includes(route))
+  if ((await action(route)) && ["logout", "erase", "revoke"].includes(route)) {
     clearPair();
+    if (dialog.value?.open) close();
+    return true;
+  }
 }
-async function copyURL() {
-  try {
-    await navigator.clipboard.writeText(endpoint.value + "/steps");
-    copied.value = true;
-  } catch {
-    error.value = t(
-      "请在高级设置中复制步数接收地址。",
-      "Copy the steps endpoint in Advanced.",
-    );
+async function reconnect() {
+  if (await manage("revoke")) {
+    installed.value = local;
+    open(true);
   }
 }
 </script>
@@ -340,7 +299,12 @@ async function copyURL() {
           :href="isolated"
           target="_blank"
           rel="noopener noreferrer"
-          :title="t('在新标签页打开独立登录站点','Open the isolated site in a new tab')"
+          :title="
+            t(
+              '在新标签页打开独立登录站点',
+              'Open the isolated site in a new tab',
+            )
+          "
           >{{ t("连接 Apple Health", "Connect Apple Health") }}<ChevronRight
         /></a>
         <small v-else-if="outside">{{
@@ -391,8 +355,8 @@ async function copyURL() {
         <div class="row wrap" v-if="current">
           <a class="link" :href="runLink">{{
             t("立即补传", "Run Shortcut")
-          }}</a><button class="link" @click="open">
-            {{ t("重新配对", "Pair again") }}</button
+          }}</a><button class="link" @click="open(true)">
+            {{ t("更换设备", "Change device") }}</button
           ><button class="danger" :disabled="busy" @click="manage('revoke')">
             {{ t("撤销配对", "Revoke") }}
           </button>
@@ -411,7 +375,7 @@ async function copyURL() {
         <details>
           <summary>{{ t("高级设置与记录", "Advanced and history") }}</summary>
           <p>
-            {{ endpoint }}/steps<br />{{ zone }} ·
+            {{ zone }} ·
             {{ expiry ? time(expiry) : "—" }}
           </p>
           <small v-if="permissions"
@@ -437,7 +401,7 @@ async function copyURL() {
         </details></template
       >
       <a class="link" href="./shortcuts.html" target="_blank" rel="noopener">{{
-        t("iPhone 安装说明 ↗", "iPhone guide ↗")
+        t("安装与隐私 ↗", "Setup and privacy ↗")
       }}</a>
     </template>
     <dialog
@@ -455,19 +419,66 @@ async function copyURL() {
       <ol class="apple-steps">
         <li
           v-for="(title, i) in [
-            t('授权', 'Allow'),
+            t('安装', 'Install'),
             t('配对', 'Pair'),
             t('同步', 'Sync'),
           ]"
           :key="i"
-          :aria-current="step === i + 1 ? 'step' : null"
-          :class="{ done: step > i }"
+          :aria-current="progress === i + 1 ? 'step' : null"
+          :class="{ done: progress > i }"
         >
           <b>{{ i + 1 }}</b>{{ title }}
         </li>
       </ol>
-      <form v-if="step === 1" @submit.prevent="pair">
-        <h2>{{ t("只同步你选择的指标", "Choose what to share") }}</h2>
+      <template v-if="step === 1 && !installed">
+        <h2>{{ t("安装 TodayHealth 快捷指令", "Install TodayHealth") }}</h2>
+        <p>
+          {{
+            t(
+              "仅同步今天的步数，需 iOS 27 或更高版本。指令会在 iPhone 上请求健康权限，网站不能直接读取 Apple 健康。",
+              "Today’s steps only. Shortcuts requests Health access on your iPhone.",
+            )
+          }}
+        </p>
+        <a
+          v-if="installation"
+          class="primary applebtn"
+          :href="installation"
+          target="_blank"
+          rel="noopener noreferrer"
+          >{{ t("安装快捷指令", "Install Shortcut") }}</a
+        >
+        <p v-else role="status">
+          {{
+            t(
+              "等待 Apple 签名和真机验证，暂未开放安装。已有连接可继续同步。",
+              "Installation is pending Apple signing and device verification. Existing connections still work.",
+            )
+          }}
+        </p>
+        <button class="wide" @click="installed = true">
+          {{
+            installation
+              ? t("已安装，继续配对", "Installed · Continue")
+              : t(
+                  "我已收到并安装签名版",
+                  "I already installed the signed version",
+                )
+          }}
+        </button>
+        <button v-if="current" class="wide" @click="step = 3">
+          {{ t("返回已有连接", "Existing connection") }}
+        </button>
+        <a
+          v-else-if="!session && secure"
+          class="link"
+          href="#agent"
+          @click="close"
+          >{{ t("登录并查看已有记录", "Sign in to restore records") }}</a
+        >
+      </template>
+      <form v-else-if="step === 1" @submit.prevent="pair">
+        <h2>{{ t("允许同步步数", "Allow step sync") }}</h2>
         <p>
           {{
             t(
@@ -476,38 +487,43 @@ async function copyURL() {
             )
           }}
         </p>
-        <label class="check"
-          ><input type="checkbox" value="steps" v-model="selected" />{{
-            label("steps")
-          }}</label
-        >
-        <details class="more-metrics">
-          <summary>
-            {{ t("更多指标 · 完整版", "More metrics · full version") }} ({{
-              selected.filter((k) => k !== "steps").length
-            }})
-          </summary>
-          <div class="choices">
-            <label v-for="k in metrics.slice(1)" :key="k" class="check"
-              ><input type="checkbox" :value="k" v-model="selected" />{{
-                label(k)
-              }}</label
-            >
-          </div>
-        </details>
-        <small v-if="!installation">{{
-          t(
-            "简版支持步数。其他指标需完整版指令和设备支持。",
-            "The no-JSON setup sends steps only. Other types require the full Shortcut and device support.",
-          )
-        }}</small>
-        <label
-          >{{ t("累计数据只选一台设备", "One source for daily totals")
-          }}<select v-model="source">
-            <option value="watch">Apple Watch</option>
-            <option value="phone">iPhone</option>
-          </select></label
-        >
+        <p v-if="!local">
+          {{
+            t(
+              "只发送今天首个来源的步数总和，可能与健康 App 合计不同。指令私有存储中的只写凭证可撤销，90 天有效。私有存储可能通过 iCloud 同步，勿共用 Apple 账户。",
+              "Only today’s total from one source is sent. Protect your device and iCloud account. Private shortcut storage holds a revocable 90-day write-only credential.",
+            )
+          }}
+        </p>
+        <template v-if="local">
+          <label class="check"
+            ><input type="checkbox" value="steps" v-model="selected" />{{
+              label("steps")
+            }}</label
+          >
+          <details class="more-metrics">
+            <summary>
+              {{ t("更多指标 · 完整版", "More metrics · full version") }} ({{
+                selected.filter((k) => k !== "steps").length
+              }})
+            </summary>
+            <div class="choices">
+              <label v-for="k in metrics.slice(1)" :key="k" class="check"
+                ><input type="checkbox" :value="k" v-model="selected" />{{
+                  label(k)
+                }}</label
+              >
+            </div>
+          </details>
+
+          <label
+            >{{ t("累计数据只选一台设备", "One source for daily totals")
+            }}<select v-model="source">
+              <option value="watch">Apple Watch</option>
+              <option value="phone">iPhone</option>
+            </select></label
+          >
+        </template>
         <label v-if="local && !session"
           >Local test API<input
             aria-label="Worker"
@@ -574,39 +590,17 @@ async function copyURL() {
         <template v-if="left && code">
           <small>{{ t("一次有效，剩余", "One use only") }} {{ left }} s</small>
           <code class="paircode" data-test="pair-code">{{ code }}</code>
-          <template v-if="installation"
-            ><a
-              class="primary applebtn"
-              :href="installation"
-              target="_blank"
-              rel="noreferrer"
-              >{{ t("安装快捷指令", "Install Shortcut") }}</a
-            >
-            <p>
-              {{
-                t(
-                  "运行 TodayHealth，输入上面的配对码，再允许所选健康权限。",
-                  "Run TodayHealth and enter your pairing code. Allow the selected Health permissions.",
-                )
-              }}
-            </p></template
-          >
-          <p v-else>
+          <p>
             {{
               t(
-                "尚无已验证的 iCloud 安装链接。步数简版可直接兑换配对码，无需手输。请在 iPhone 本机操作。",
-                "No verified iCloud install link yet. Redeem directly on the iPhone for the steps-only method.",
+                "运行 TodayHealth，首次输入上方配对码，再允许读取步数。请勿分享此码。",
+                "Run TodayHealth, enter this code once and allow Steps access. Keep it private.",
               )
             }}
           </p>
-          <button
-            v-if="selected.includes('steps')"
-            class="primary wide"
-            :disabled="working"
-            @click="prepareFile"
-          >
-            {{ t("兑换步数简版凭证", "Redeem for steps") }}
-          </button>
+          <a v-if="!local" class="primary applebtn" :href="runLink">{{
+            t("运行 TodayHealth", "Run TodayHealth")
+          }}</a>
           <small>{{
             t(
               "凭证只可上传，不可读取。90 天后过期，可随时撤销。",
@@ -623,49 +617,20 @@ async function copyURL() {
       </template>
       <template v-else>
         <h2>{{ status }}</h2>
-        <div v-if="file">
-          <p>
-            {{
-              t(
-                "选「存储到文件」→「我的 iPhone」，不要存至共享文件夹或发送给他人。本站不保存这份凭证，丢失请重新配对。",
-                "Save to Files → On My iPhone. Do not share or upload. Pair again if lost.",
-              )
-            }}
-          </p>
-          <button class="primary wide" @click="saveFile">
-            <Download />{{ t("保存专用凭证文件", "Save private device file") }}
-          </button>
-        </div>
         <template v-if="fresh && !failed"
           ><p>
             <Check /> {{ synced }} · {{ entries.length }}
             {{ t("条", "records") }} · {{ time(receipt.time) }}
           </p></template
         >
-        <template v-else
-          ><p>
-            {{
-              t(
-                "首次使用步数简版，请按说明创建一次 TodayHealth。允许读取步数并运行，回到这里自动检查。",
-                "For steps, create TodayHealth once using the guide. Allow step access and run, then return here.",
-              )
-            }}
-          </p>
-          <button class="link" @click="copyURL">
-            {{
-              copied
-                ? t("地址已复制", "Copied")
-                : t("复制接收地址", "Copy receiver URL")
-            }}
-          </button>
-          <a
-            href="./shortcuts.html"
-            target="_blank"
-            rel="noopener"
-            class="link"
-            >{{ t("查看简版步骤 ↗", "Open steps guide ↗") }}</a
-          ></template
-        >
+        <p v-else>
+          {{
+            t(
+              "解锁 iPhone 并允许读取步数。收到数据后这里会自动更新。",
+              "Unlock your iPhone and allow Steps. This screen updates automatically.",
+            )
+          }}
+        </p>
         <p>
           {{
             t(
@@ -679,6 +644,14 @@ async function copyURL() {
             t("运行 TodayHealth", "Run TodayHealth")
           }}</a><button class="link" :disabled="busy" @click="action('pull')">
             <RefreshCw />{{ t("检查结果", "Check") }}
+          </button>
+        </div>
+        <div v-if="current" class="row wrap">
+          <button :disabled="busy" @click="reconnect">
+            {{ t("撤销并重新配对", "Revoke and pair again") }}
+          </button>
+          <button class="danger" :disabled="busy" @click="manage('revoke')">
+            {{ t("撤销配对", "Revoke") }}
           </button>
         </div>
         <button class="wide" @click="close">

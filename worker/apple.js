@@ -20,7 +20,12 @@ export function authorize(data) {
   )
     throw Error();
   if (
-    !["watch", "phone"].includes(data.source) ||
+    !(
+      ["watch", "phone"].includes(data.source) ||
+      (data.source === "health" &&
+        data.metrics.length === 1 &&
+        data.metrics[0] === "steps")
+    ) ||
     typeof data.zone !== "string" ||
     data.zone.length > 60
   )

@@ -87,6 +87,46 @@ test("atomic single use, scope, step-only file, expiry, re-pair, cancel and dele
     "2026-01-02",
   );
 });
+test("iOS steps template checks credential, writes one daily aggregate and recovers after revoke", async (t) => {
+  const { keys, post, stop } = await service();
+  t.after(stop);
+  const user = (await (await post("login", keys[0], { consent: true })).json())
+    .key;
+  const grant = {
+    consent: true,
+    zone: "Asia/Shanghai",
+    source: "health",
+    metrics: ["steps"],
+  };
+  assert.equal(
+    (await post("pair", user, { ...grant, metrics: ["steps", "heart"] }))
+      .status,
+    422,
+  );
+  const exchange = async () => {
+    const { code } = await (await post("pair", user, grant)).json();
+    const { key } = await (await post("exchange", null, { code })).json();
+    assert.equal((await post("exchange", null, { code })).status, 401);
+    return key;
+  };
+  const device = await exchange();
+  const check = (key) => post("status", key, { state: "check" });
+  assert.deepEqual(await (await check(device)).json(), { ready: "yes" });
+  const push = (key, steps) => post("steps", key, { steps });
+  assert.equal((await push(device, "0").then((r) => r.json())).ok, false);
+  assert.equal((await push(device, ["120"])).status, 422);
+  for (const value of ["5301", "5301", "5623"])
+    assert.equal((await push(device, value)).status, 200);
+  assert.equal((await post("pull", device)).status, 403);
+  await post("revoke", user);
+  assert.equal((await check(device)).status, 401);
+  assert.equal((await push(device, "6000")).status, 401);
+  assert.equal((await check(await exchange())).status, 200);
+  const { records } = await (await post("pull", user)).json();
+  assert.equal(records.length, 1);
+  assert.equal(records[0].v, 5623);
+  assert.equal(records[0].source, "health");
+});
 test("isolated HTTPS login codes, secure cookies, foreign origin, logout", async (t) => {
   const { db, keys, stop } = await service();
   t.after(stop);

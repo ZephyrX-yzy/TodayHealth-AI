@@ -60,7 +60,7 @@ export default {
     if (path === "/redeem" && !same) return fail(403);
     if (path === "/steps") {
       if (!headerKey || origin) return fail(403);
-      if (Number(req.headers.get("Content-Length")) > 64) return fail(413);
+      if (Number(req.headers.get("Content-Length")) > 128) return fail(413);
     } else if (
       req.headers.get("Content-Type")?.split(";")[0] !== "application/json"
     )
@@ -98,7 +98,7 @@ export default {
       while (reader) {
         const { done, value } = await reader.read();
         if (done) break;
-        if ((bytes += value.length) > 65536) {
+        if ((bytes += value.length) > (path === "/steps" ? 128 : 65536)) {
           await reader.cancel();
           return fail(413);
         }
@@ -107,7 +107,7 @@ export default {
       let data;
       try {
         data =
-          path === "/steps"
+          path === "/steps" && !raw.trimStart().startsWith("{")
             ? { steps: raw.trim() }
             : JSON.parse(raw + decoder.decode());
         if (!data || Array.isArray(data) || typeof data !== "object")
@@ -282,6 +282,7 @@ export default {
           );
           break;
         case "/status": {
+          if (data.state === "check") return reply({ ready: "yes" });
           if (!["empty", "denied", "failed"].includes(data.state))
             return fail(400);
           await log(data.state, 0).run();
@@ -291,6 +292,7 @@ export default {
         case "/ingest": {
           if (path === "/steps") {
             if (!prefs?.metrics.includes("steps")) return fail(403);
+            if (typeof data.steps !== "string") return fail(422);
             if (!data.steps || data.steps === "0") {
               await log("empty", 0).run();
               return reply({

@@ -4,28 +4,10 @@
 <style>html{color-scheme:light dark}body{max-width:760px;margin:auto;padding:24px 18px 80px;font:16px/1.8 system-ui;overflow-wrap:anywhere}h1,h2{line-height:1.4}h2{margin-top:2rem}b,a{color:light-dark(#007566,#74e0d2)}code,pre{background:#8399a224;border-radius:5px;white-space:pre-wrap;word-break:break-word}pre{padding:12px}li{margin:.7em 0}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #81959e66;text-align:left;padding:8px 4px}img{vertical-align:middle;width:32px}</style>
 <main><a href="./#settings">← TodayHealth AI</a>
 <h1>连接 Apple 健康</h1>
-<p>Apple Watch → iPhone 健康 → 快捷指令 → TodayHealth AI。网页本身无法读取健康数据。当前没有经过真机验证的 iCloud 模板链接，下面的步数简版需要在 iPhone 上创建一次。实际动作名称可能随 iOS 版本变化。</p>
-<h2>1　授权</h2>
-<p>在 iPhone 打开网站点「连接 Apple Health」，确认进入独立的 HTTPS 专用站点。请收藏该站点。GitHub Pages 与独立站点各自保存本地记录，不自动搬移。选「步数」和一台来源设备。步数简版只传今天总数，按配对时的时区归日，跨时区旅行请重新配对。</p>
-<p>电脑项目目录双击「生成登录码.cmd」，按 Y 后回车。在 iPhone 上输入该窗口的登录码，并勾选同意。也可在独立站点使用自己密码管理器中的个人密钥。登录码和配对码用途不同，均限一次、5 分钟内有效。不要发送给任何人。</p>
-<h2>2　在 iPhone 创建一次 TodayHealth</h2>
-<p>点「兑换步数简版凭证」，然后「保存专用凭证文件」→「存储到文件」→「我的 iPhone」。只保存在本机私人目录，不要用聊天软件转发。文件包含有效期 90 天的写入权限。不要把个人登录密钥放进快捷指令。点「复制接收地址」。</p>
-<ol>
-<li><b>查找健康样本</b>　打开「快捷指令」点 +，命名为 <b>TodayHealth</b>。添加「查找健康样本」，类型选步数，开始日期选今天，来源限定为授权时选择的那一台手表或手机。关掉条数限制。若无法选定单一来源、区分同名设备，或无法可靠排除跨日样本，请先停止，避免重复或错日。</li>
-<li><b>计算统计数据</b>　选择上一步健康样本的数值，运算选「总和」。若系统要求，先添加「获取健康样本的详细信息」取「值」。用不带单位或千位分隔的数字。没有数据时不要手填 0。</li>
-<li><b>文件 → 从输入获取文本</b>　添加「文件」动作，点选保存的 TodayHealth-device.txt。再加「从输入获取文本」，输入选该文件。不要用快速查看或显示结果预览这个文本。</li>
-<li><b>获取 URL 内容</b>　在 URL 栏粘贴刚才复制的接收地址。若没有地址栏，在该动作前加「URL」并粘贴。展开选项，选 POST。标头只加一项，名称填 <code>Authorization</code>，值选择第 3 项文本的魔法变量，文件中已有前缀。请求体选「文件」，文件选择第 2 项的总和变量，<b>不要选择凭证文件</b>。若系统不接受数字作为文件，请先用「文本」动作仅放入总和变量，再选择该文本。无需编写 JSON 或日期变量。</li>
-<li><b>显示结果</b>　只显示最后「获取 URL 内容」的响应。确认没有把钥匙文件、配对码或账号密钥加进 URL。日常自动化可移除显示结果，避免等待点按。</li>
-</ol>
-<p>这是简版手工流程。健康样本类型、来源选择、统计值转换、文件变量及锁屏行为需真机确认。若本机动作不支持上述条件，请暂用网页记录，不要改成多设备相加。请勿分享包含凭证或指向私人文件的快捷指令。</p>
-<h2>3　首次同步和每天自动运行</h2>
-<p>解锁运行 TodayHealth，允许读取步数和向自己的专用站点发起请求。回到网页自动检查，看到接收时间、指标和条数后，再核对今天单一来源总数。手动记录优先于同步值，请在趋势中查看来源。网站的「刷新」仅拉取已经到达的记录。「立即补传」会尝试运行已创建的同名指令。</p>
-<p>「快捷指令」→「自动化」→「特定时间」→ 每天晚间 →「立即运行」→ TodayHealth。也可将该指令添加至主屏幕。在当天结束前解锁补传。简版不能跨日补传，锁屏不一定能读取，不承诺后台运行。设备断网或权限拒绝时，服务器可能完全收不到请求，旧记录不会被零值覆盖。</p>
-<details><summary>问题排查与停用</summary>
-<p>未配对或 401 时重新配对并替换文件。403 检查授权项，422 检查总和是否为纯数字。429 等一分钟再运行。手机无法联网时先恢复网络。设置中撤销配对会作废旧凭证和未使用的配对码，已同步的记录会保留。删除旧文件并停用自动化。主动退出可以清除本机同步副本，删除云端数据是单独的操作。</p>
-<p>无法获取健康权限时，请到「健康」的个人资料、隐私与 App 中检查快捷指令的权限。网站无法代替 iOS 授权。空结果和拒绝授权不总能区分。</p></details>
-<details><summary>完整版模板和苹果官方流程</summary>
-<p>完整版参考流程覆盖步数、活动能量、静息和运动分钟、静息心率、心率、HRV（SDNN）、睡眠、体重、心肺适能和训练。按本机可用类型与权限读取，不支持的项跳过。仅当作者在 Apple 快捷指令中完成制作、签名或 iCloud 分享并真机核验后，才可配置安装入口。届时点安装，第一次运行输入配对码，授予所选权限。不要安装来历不明的指令。</p>
-<a href="https://support.apple.com/guide/shortcuts/apdf01f8c054/ios">Apple 分享快捷指令</a> · <a href="https://support.apple.com/guide/shortcuts/apd58d46713f/ios">请求正文与文件</a> · <a href="https://developer.apple.com/documentation/healthkit/hkerror/errordatabaseinaccessible">锁屏限制</a></details>
-<details lang="en"><summary>English setup</summary><p>Open Connect Apple Health on your iPhone and bookmark the dedicated site. Select Steps and one watch or phone, sign in with the desktop one-time code, and consent. Redeem the steps file and save privately under On My iPhone. Copy the receiver address. No verified iCloud installer is available yet.</p><p>Create TodayHealth in Shortcuts once. Find Health Samples for steps starting today from that single source, no sample limit. Calculate Statistics → Sum. Select the private file with File → Get Text from Input. Get Contents of URL using the copied receiver address and POST. Set Authorization to the file text variable. Choose File for the request body and select the numeric sum as plain text, never the credential. Show only the response. Run unlocked, grant access and return to check the latest upload. Use Time of Day → Daily → Run Immediately. Locked runs are unverified. The basic flow only updates today. Revoke and replace the file if disclosed.</p></details>
+<p>一键安装需经 Apple 签名并通过真机验证。请以连接页的安装状态为准。无需手工创建指令或配置文件。</p>
+<ol><li>在 iPhone 打开<a href="./#connect">连接 Apple Health</a>，安装经过核验的 TodayHealth。</li>
+<li>在专用站点登录，确认同步步数。首次运行指令时输入五分钟内有效的一次性配对码。不要在指令里输入个人登录密钥。</li>
+<li>允许读取步数并确认访问专用服务。回到网页查看接收时间和条数。无数据时请解锁并检查权限。</li></ol>
+<p>适用 iOS 27 及以上版本。只上传当天首个来源的步数总和，可能与健康 App 的多设备合计不同。跨时区后请重新配对。写入凭证保存在指令私有存储中，未开启全局共享，可能随个人 iCloud 同步。请保护 Apple 账户。可在设置中撤销，历史记录保留。</p>
+<p>首次成功后，可在「快捷指令 → 自动化 → 特定时间」选择每天立即运行 TodayHealth。锁屏可能限制读取，解锁后可在当天补传。</p>
 </main></html>
